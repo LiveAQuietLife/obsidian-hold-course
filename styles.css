@@ -405,7 +405,7 @@ body.is-phone .hc-dash-actions {
 }
 
 /* One column when the pane (not the window) is narrow. */
-@container (max-width: 480px) {
+@container (max-width: 560px) {
   .hc-class-grid {
     grid-template-columns: minmax(0, 1fr);
   }
