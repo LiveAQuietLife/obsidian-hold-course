@@ -4295,8 +4295,7 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
 .hc-restore-counts {
   display: grid;
   grid-template-columns: 1fr auto auto;
-  column-gap: var(--size-4-4);
-  row-gap: var(--size-2-1);
+  gap: var(--size-2-1) var(--size-4-4);
   margin: var(--size-4-2) 0 var(--size-4-3);
   font-size: var(--font-ui-small);
 }
@@ -4348,7 +4347,7 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "box title date time" ". where where where";
-  column-gap: 10px;
+  gap: 0 10px;
   align-items: center;
   padding: 6px 10px;
   border-bottom: 1px solid var(--background-modifier-border);
@@ -4387,3 +4386,19 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
 .hc-cal-cell--heavy { box-shadow: inset 0 3px 0 rgba(var(--color-orange-rgb), 0.6); }
 .hc-cal-heavy-tag { display: inline-block; font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); color: var(--color-orange); background: rgba(var(--color-orange-rgb), 0.12); border-radius: 4px; padding: 0 5px; margin-bottom: 2px; }
 .hc-cal-heavy-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
+
+/* 1.17.0: the "Import tasks from notes" preview */
+.hc-vt-list { max-height: 60vh; overflow-y: auto; margin: 8px 0; }
+.hc-vt-head { font-size: var(--font-ui-medium); margin: 14px 0 6px; }
+.hc-vt-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; flex-wrap: wrap; }
+.hc-vt-row--taken { opacity: 0.45; }
+.hc-vt-check { margin-top: 3px; flex: none; }
+.hc-vt-main { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.hc-vt-title { font-weight: var(--font-semibold); }
+.hc-vt-meta { font-size: var(--font-ui-small); color: var(--text-muted); overflow-wrap: anywhere; }
+.hc-vt-conflict { color: var(--color-orange); }
+.hc-vt-item { padding: 6px 0; border-top: 1px solid var(--background-modifier-border); }
+.hc-vt-field { padding-left: 4px; }
+.hc-vt-class, .hc-vt-same { max-width: 100%; flex: 0 1 auto; }
+.hc-vt-hint:empty { display: none; }
+.hc-vt-hint { color: var(--color-orange); }

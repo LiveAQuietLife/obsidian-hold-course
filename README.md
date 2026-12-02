@@ -150,6 +150,7 @@ Hold Course runs on desktop and mobile.
 - [Reminders](#reminders)
 - [Heavy Weeks](#heavy-weeks)
 - [Task Sync](#task-sync)
+- [Tasks From Your Notes](#tasks-from-your-notes)
 - [Export](#export)
 - [Command Palette Shortcuts](#command-palette-shortcuts)
 - [Linked Notes](#linked-notes)
@@ -791,6 +792,49 @@ Every format syncs the same way, and none needs a plugin. With the Tasks plugin 
 
 **Turning it off** asks whether to **Keep the note** (the default) or **Move it to trash**.
 
+**Tasks you [imported from your own notes](#tasks-from-your-notes)** are assignments like any other, so they're in the tasks note too, and the same task shows in two notes. Ticking it in the tasks note marks it done in Hold Course, and with **Tick tasks in your notes too** on, that reaches your own note as well.
+
+---
+
+## Tasks From Your Notes
+
+If you already keep tasks for your courses as checkboxes in your own notes, Hold Course can bring them in as assignments, with their due dates. It's the other direction from [Task Sync](#task-sync): there Hold Course writes a note of its own; here it reads notes you wrote.
+
+**Which notes:** under **Settings → Import → Tasks from notes**, list **Folders** (one per line; subfolders count) and **Tags**. Every task in a note in a listed folder is read, and so is any task whose line or note has a listed tag. A tag covers its child tags too: `#hc` also covers `#hc/bib212`. Nothing is read until something is listed, and Hold Course's own tasks note is always skipped.
+
+**What it reads:** every checkbox line, indented ones included, in any of four formats:
+
+| Format | Looks like |
+|---|---|
+| Plain | `- [ ] Read chapter 4 #BIB212` |
+| Tasks plugin | `- [ ] Read chapter 4 📅 2026-12-10` |
+| Dataview | `- [ ] Read chapter 4 [due:: 2026-12-10]` |
+| Operon | `- [ ] Read chapter 4 {{dateDue:: 2026-12-10}}` |
+
+Only the **due date** comes in, since Hold Course has no field for scheduled or start dates; those stay in your note untouched. Tags and date fields are left out of the title. Lines in code blocks are skipped. None of the formats needs its plugin installed.
+
+**Which class:** a task goes to the class whose code is on its line, as a tag (`#BIB212`) or in the text ("BIB 212", any spacing or case). Failing that, to the class whose notes folder holds the note, or whose syllabus, lecture, or assignment links to it. Otherwise the preview asks, and remembers the class for that note. **Remembered classes → Forget** clears what it remembered. Tasks go into the current semester only, as type **Other**.
+
+**Importing:** click **Import tasks…** in Settings, or run **Import tasks from notes**. A preview comes first, every time, and only the ticked rows are applied:
+
+- **New:** open and in-progress tasks not imported yet. A task already done or cancelled in your note isn't brought in. Picking a class for one task fills in the others from the same note.
+- **Changed in the note:** the title, due date, or status changed since the last import, one row per change, old → new. If you changed the same thing in Hold Course too, it says so, and Hold Course's is kept unless you tick the row.
+- **No longer found:** a task deleted from its note, or cancelled there (`[-]`). These stay in Hold Course unless you tick them, which removes them. If you only reworded the line, pick it under **Same task as…** to keep the item, with its status, grade, and note link, tied to the new line.
+
+Importing again updates what came in before instead of adding copies. A task is recognized by its own ID when the line has one (a `^block-id`, a Tasks 🆔, a Dataview `[id:: ]`, or an Operon ID), otherwise by its note and title. Rename or move a note in Obsidian and its items, and its remembered class, follow it.
+
+"No longer found" only covers notes read this time. If a listed folder is renamed, or a sync hasn't finished, and none of the notes your tasks came from can be read, the preview says so and changes nothing.
+
+**Ticking your notes too:** your notes aren't changed unless you turn on **Tick tasks in your notes too** (off by default). Then, when you mark an imported task done, or not done, in Hold Course, its checkbox in your note follows, with a done date in the line's own format:
+
+- **Tasks plugin and plain lines:** with the Tasks plugin on, Tasks does the ticking, just as if you'd clicked it: it adds `✅` and the date, makes a repeating task's next one, and follows its On Completion setting. Without Tasks, a Tasks line gets `[x]` and `✅ date` (and a repeating one says its next one wasn't made), and a plain line only `[x]`.
+- **Dataview:** `[x]` and `[completion:: date]`.
+- **Operon:** `[x]`, `{{dateCompleted:: }}`, and `{{datetimeModified:: }}`, as Operon's own tick writes them. A **repeating Operon task** is left alone, with a notice to tick it in Operon, so that Operon makes the next one.
+
+Only done and not done are written. In progress stays in Hold Course, and nothing else on the line changes. A line with no ID of its own gets a `^block-id` the first time, so it can always be found. A line that's gone, or that changed since the last import, is left alone with a notice; import again to bring it up to date. If your note shows a different status from Hold Course, Hold Course's is written. A line left alone isn't tried again, and its notice doesn't repeat, until you mark the task done or not done again or import again.
+
+Turning it on catches up straight away: anything you'd already ticked or unticked in Hold Course is written to your notes.
+
 ---
 
 ## Export
@@ -857,6 +901,7 @@ Hold Course registers several commands in Obsidian's command palette (Ctrl/Cmd+P
 - Export items as CSV — writes every lecture, assignment, exam, and meeting with a note or topic to a CSV file
 - Export backup (JSON) — writes all of Hold Course's data to one JSON file
 - Restore backup (JSON) — replaces Hold Course's data with a backup from your vault, after a preview (see [Backup](#backup))
+- Import tasks from notes — reads checkbox tasks from the folders and tags in Settings → Import, after a preview (see [Tasks From Your Notes](#tasks-from-your-notes))
 
 All commands are hotkey-bindable via Settings > Hotkeys.
 
@@ -891,7 +936,7 @@ A linked Markdown note can also be measured: a reading's note for [reading pace 
 
 ## Settings
 
-Hold Course's settings are under *Settings > Community plugins > Hold Course*, on five tabs: **Display**, **Coursework**, **Notes**, **Reminders**, and **Export**. Settings reopens on the tab you used last, until Obsidian restarts.
+Hold Course's settings are under *Settings > Community plugins > Hold Course*, on six tabs: **Display**, **Coursework**, **Notes**, **Reminders**, **Export**, and **Import**. Settings reopens on the tab you used last, until Obsidian restarts.
 
 ### Display
 
@@ -933,6 +978,10 @@ This works on desktop and Android. It has no effect on iOS, which doesn't suppor
 
 **Tasks note** — **Sync tasks to a note** (off by default), then **Note name**, **Note folder**, **Group tasks by**, and **Task format**. See [Task Sync](#task-sync).
 
+### Import
+
+**Tasks from notes** — **Folders** and **Tags** to read tasks from, then **Import tasks…**, **Tick tasks in your notes too** (off by default), and **Remembered classes** with **Forget**. See [Tasks From Your Notes](#tasks-from-your-notes).
+
 ---
 
 ## For Teachers
@@ -964,6 +1013,7 @@ A few things work differently by necessity:
 - **Button rows wrap.** When the buttons above a list (such as **Bulk add** and **Add resource** in the Library) don't fit across the screen, they go onto a second line. Sideways scrolling would compete with Obsidian's swipe to open the sidebars.
 - **Interface scale** is worth a look on mobile, and a phone keeps its own — see [Settings](#settings).
 - **Reminders show only while Obsidian is in front.** A phone pauses Obsidian in the background, so a reminder waits until you open it, and the sound may not play. See [Reminders](#reminders).
+- **[Tasks from your notes](#tasks-from-your-notes)** work on a phone too. Tasks lines are ticked by the Tasks plugin only where it's installed; otherwise Hold Course writes the `✅` itself.
 
 ---
 

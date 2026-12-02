@@ -1,4 +1,4 @@
-/* --- Hold Course --- v1.16.0 */
+/* --- Hold Course --- v1.17.0 */
 'use strict';
 
 const {
@@ -1070,6 +1070,551 @@ function taskSyncMarkdown(sem, prior, opts) {
   }
   const body = lines.join('\n') + '\n';
   return TASK_SYNC_FRONTMATTER + `%% hold-course-tasks ${taskSyncHash(body)} %%\n` + body;
+}
+
+// ─── Vault-task import (1.17.0) ──────────────────────────────────────────────
+// Reads one checkbox line from a note the user owns, in any of four formats,
+// whether or not its plugin is installed: plain, Tasks (emoji), Dataview
+// ([key:: value]), Operon ({{key:: value}}). Returns null for a non-task line.
+// Only the due date is kept as a date; other date fields are stripped from
+// the title and left in the note. id is the line's own ID, if it has one:
+// Operon's operonId, Tasks' 🆔, Dataview's [id:: ], or a ^block-id (the last
+// one wins only when nothing else is there). Design: Vault task import
+// design.md §3–4.
+const VT_DATE = /(\d{4}-\d{2}-\d{2})/.source;
+function parseVaultTaskLine(line) {
+  const m = String(line || '').match(/^(\s*)[-*+] \[(.)\] ?(.*)$/);
+  if (!m) return null;
+  let rest = m[3];
+  const out = { indent: m[1].replace(/\t/g, '    ').length, mark: m[2], title: '', dueDate: '', doneDate: '',
+    id: null, format: 'plain', repeating: false, tags: [] };
+  const take = (re) => { const r = rest.match(re); if (r) rest = rest.replace(re, ' '); return r; };
+  // Operon: {{key:: value}} fields.
+  const operon = {};
+  rest = rest.replace(/\{\{\s*([A-Za-z]+)::\s*([^}]*?)\s*\}\}/g, (_, k, v) => { operon[k] = v; return ' '; });
+  if (Object.keys(operon).length) {
+    out.format = 'operon';
+    if (operon.operonId) out.id = { kind: 'operon', value: operon.operonId };
+    if (/^\d{4}-\d{2}-\d{2}/.test(operon.dateDue || '')) out.dueDate = operon.dateDue.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}/.test(operon.dateCompleted || '')) out.doneDate = operon.dateCompleted.slice(0, 10);
+    if (operon.repeat) out.repeating = true;
+  }
+  // Dataview: [key:: value] or (key:: value).
+  const dv = {};
+  rest = rest.replace(/[\[(]\s*([A-Za-z][\w-]*)::\s*([^\])]*?)\s*[\])]/g, (_, k, v) => { dv[k.toLowerCase()] = v; return ' '; });
+  if (Object.keys(dv).length && out.format === 'plain') out.format = 'dataview';
+  if (!out.dueDate && /^\d{4}-\d{2}-\d{2}/.test(dv.due || '')) out.dueDate = dv.due.slice(0, 10);
+  if (!out.doneDate && /^\d{4}-\d{2}-\d{2}/.test(dv.completion || '')) out.doneDate = dv.completion.slice(0, 10);
+  if (!out.id && dv.id) out.id = { kind: 'dataview', value: dv.id };
+  if (dv.repeat) out.repeating = true;
+  // Tasks: emoji fields. Dates first, then the recurrence rule (text up to
+  // the next emoji field), then 🆔 / ⛔ / priorities / 🏁.
+  const emojiDate = (e) => take(new RegExp(e + /\uFE0F?\s*/.source + VT_DATE));
+  const due = emojiDate('📅'); const done = emojiDate('✅');
+  for (const e of ['⏳', '🛫', '➕', '❌']) emojiDate(e);
+  const rec = take(/🔁\s*[^📅⏳🛫➕✅❌🆔⛔🏁🔺⏫🔼🔽⏬^#]*/u);
+  const tid = take(/🆔\s*([\w-]+)/u);
+  take(/⛔\s*[\w,\s-]*?(?=\s[^\w,\s-]|$)/u);
+  take(/🏁\s*\w+/u);
+  rest = rest.replace(/[🔺⏫🔼🔽⏬]️?/gu, ' ');
+  if (due || done || rec || tid) { if (out.format === 'plain') out.format = 'tasks'; }
+  if (!out.dueDate && due) out.dueDate = due[1];
+  if (!out.doneDate && done) out.doneDate = done[1];
+  if (rec) out.repeating = true;
+  if (!out.id && tid) out.id = { kind: 'tasks', value: tid[1] };
+  // A ^block-id at the end.
+  const block = take(/\s\^([A-Za-z0-9-]+)\s*$/);
+  if (block) out.blockId = block[1];
+  if (!out.id && block) out.id = { kind: 'block', value: block[1] };
+  // Tags are listed for class and filter matching, and taken out of the
+  // title (user, 2026-12-01: cluttered otherwise; it also keeps a title
+  // fingerprint steady when a tag is added or removed). A line that is only
+  // tags keeps them as its title.
+  out.tags = (rest.match(/(^|\s)#[^\s#]+/g) || []).map(t => t.trim().slice(1).toLowerCase());
+  const bare = rest.replace(/(^|\s)#[^\s#]+/g, ' ').replace(/\s+/g, ' ').trim();
+  out.title = bare || rest.replace(/\s+/g, ' ').trim();
+  return out;
+}
+
+// Which notes are read (design §1, Q1): a note in a listed folder, or a task
+// whose line or note carries a listed tag. Folders and tags come from
+// Settings; nothing listed reads nothing (Principle 5). Hold Course's own
+// tasks note and .trash are always left out. Tags without '#', lowercase.
+function vaultTaskFolderMatch(path, folders) {
+  const p = String(path || '');
+  return (folders || []).some(f => {
+    const d = String(f || '').trim().replace(/^\/+|\/+$/g, '');
+    return d === '' ? false : (p === d || p.startsWith(d + '/'));
+  });
+}
+function normTag(t) { return String(t || '').trim().replace(/^#/, '').toLowerCase(); }
+function vaultTaskIncluded(path, noteTags, lineTags, opts) {
+  const p = String(path || '');
+  if (!p.endsWith('.md') || p.startsWith('.trash/') || p === opts.skipPath) return false;
+  if (vaultTaskFolderMatch(p, opts.folders)) return true;
+  const want = (opts.tags || []).map(normTag).filter(Boolean);
+  if (!want.length) return false;
+  // A tag matches itself and its children: #hc matches #hc/bib212.
+  const hit = (t) => { const n = normTag(t); return want.some(w => n === w || n.startsWith(w + '/')); };
+  return (noteTags || []).some(hit) || (lineTags || []).some(hit);
+}
+
+// A class code in a comparable form: "BIB 212", "bib-212", "#BIB212" → "bib212".
+function normClassCode(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+// Which class a task goes to (design §2, Q2), in order: (1) a code on the
+// line, as a tag (#BIB212, #hc/BIB212) or in the title ("BIB 212", any
+// spacing); (2) the note's folder (the class's Create note folder) or a
+// note the class links (syllabus, lecture, assignment notes); (3) the class
+// remembered for this note. More than one class at a step means that step
+// can't decide. Returns { cls, by } or null (the preview asks).
+function matchVaultTaskClass(task, classes, opts) {
+  const list = (classes || []).filter(c => c && !isClassInactive(c));
+  const one = (arr, by) => (arr.length === 1 ? { cls: arr[0], by } : null);
+  const tagCodes = new Set((task.tags || []).map(t => normClassCode(normTag(t).split('/').pop())));
+  const byCode = list.filter(c => {
+    const code = normClassCode(c.code);
+    if (code.length < 2) return false;
+    if (tagCodes.has(code)) return true;
+    const parts = String(c.code).trim().split(/[\s\-_.]+/).filter(Boolean).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return parts.length > 0 && new RegExp('(^|[^A-Za-z0-9])' + parts.join('[\\s\\-_.]*') + '(?![A-Za-z0-9])', 'i').test(task.title || '');
+  });
+  if (byCode.length) return one(byCode, 'code');
+  const path = String(task.path || '');
+  const folders = opts.classFolders || new Map();
+  const byFolder = list.filter(c => {
+    const f = folders.get(c.id);
+    if (f && path.startsWith(f + '/')) return true;
+    if (String(c.syllabusNote || '').trim() === path) return true;
+    let linked = false;
+    for (const lec of (c.lectures || [])) if (String(lec.vaultLink || '').trim() === path) linked = true;
+    forEachClassAssignment(c, a => { if (String(a.linkedNote || '').trim() === path) linked = true; });
+    return linked;
+  });
+  if (byFolder.length) return one(byFolder, 'folder');
+  const remembered = opts.remembered && opts.remembered[path];
+  const r = remembered && list.find(c => c.id === remembered);
+  return r ? { cls: r, by: 'remembered' } : null;
+}
+
+// The identity an imported item keeps in item.uid (F3; design §4, Q3).
+// Operon and Tasks IDs are vault-wide; a block ID or Dataview id is only
+// unique within its note, so the path goes with it. No ID: a fingerprint of
+// the note and the title, which breaks on a rename (the preview's
+// "Same task?" puts it back together).
+function vaultTaskUid(path, parsed) {
+  const id = parsed && parsed.id;
+  if (id && (id.kind === 'operon' || id.kind === 'tasks')) return `${id.kind}:${id.value}`;
+  if (id) return `${id.kind}:${path}#${id.value}`;
+  return `title:${path}#${String((parsed && parsed.title) || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+}
+
+// A box's status: x → done, / → in progress, space → not started; other
+// marks (cancelled, custom) → null.
+function vaultMarkStatus(mark) {
+  if (mark === 'x' || mark === 'X') return 'done';
+  if (mark === '/') return 'in-progress';
+  if (mark === ' ') return 'not-started';
+  return null;
+}
+function vaultItemStatus(a) { return isDoneLike(a.status) ? 'done' : (a.status === 'in-progress' ? 'in-progress' : 'not-started'); }
+
+// Every item imported from a note, by uid: Map uid → { item, cls }.
+function vaultTaskIndex(sem) {
+  const out = new Map();
+  for (const cls of ((sem && sem.classes) || [])) {
+    forEachClassAssignment(cls, (a) => {
+      if (a && a.uid && a.source && a.source.kind === 'vault-task') out.set(a.uid, { item: a, cls });
+    });
+  }
+  return out;
+}
+
+// The plan the preview shows (F1: parse → preview → commit; design §5–7).
+// found: [{ path, line, parsed, uid, match }] from the scan; index from
+// vaultTaskIndex; scanned: the paths read. Rows:
+//  new      a task not imported yet. Open ones only: a task already done or
+//           cancelled in the note isn't brought in. cls is null when no
+//           class matched (the preview asks).
+//  changed  an imported item whose note changed: one entry per field
+//           (title, dueDate, status). Offered checked when only the note
+//           changed; when both sides changed, Hold Course wins (unchecked).
+//  same     an imported item that matches its line (counted in unchanged).
+//  gone     an imported item whose line isn't in a note that was read, or
+//           was cancelled there. Kept unless checked; checked removes it.
+// empty: no tasks found at all where items were imported before (a folder
+// renamed, a sync not finished): nothing is offered for removal.
+const VT_FIELDS = ['title', 'dueDate', 'status'];
+function planVaultImport(found, index, scanned) {
+  const rows = { new: [], changed: [], gone: [], same: [], unchanged: 0, empty: false };
+  const seenUids = new Set();
+  for (const t of (found || [])) {
+    if (seenUids.has(t.uid)) continue; // the same ID twice: the first wins
+    seenUids.add(t.uid);
+    const hit = index.get(t.uid);
+    const noteStatus = vaultMarkStatus(t.parsed.mark);
+    if (!hit) {
+      if (noteStatus && noteStatus !== 'done') rows.new.push({ task: t, cls: t.match ? t.match.cls : null, by: t.match ? t.match.by : null, checked: true });
+      continue;
+    }
+    if (!noteStatus) { rows.gone.push({ item: hit.item, cls: hit.cls, reason: 'cancelled', checked: false }); continue; }
+    const seen = (hit.item.source && hit.item.source.seen) || {};
+    const note = { title: t.parsed.title, dueDate: t.parsed.dueDate, status: noteStatus };
+    const hc = { title: hit.item.title, dueDate: hit.item.dueDate || '', status: vaultItemStatus(hit.item) };
+    const fields = [];
+    for (const f of VT_FIELDS) {
+      if (f in seen && note[f] === seen[f]) continue; // the note didn't change
+      if (note[f] === hc[f]) continue;               // already the same
+      const hcChanged = f in seen && hc[f] !== seen[f];
+      fields.push({ field: f, from: hc[f], to: note[f], conflict: hcChanged, checked: !hcChanged });
+    }
+    if (fields.length) rows.changed.push({ item: hit.item, cls: hit.cls, task: t, fields });
+    else { rows.unchanged++; rows.same.push({ item: hit.item, cls: hit.cls, task: t }); }
+  }
+  if ((found || []).length === 0 && index.size > 0) { rows.empty = true; return rows; }
+  const read = new Set(scanned || []);
+  for (const [uid, hit] of index) {
+    if (seenUids.has(uid)) continue;
+    const p = hit.item.source && hit.item.source.path;
+    if (!p || read.has(p)) rows.gone.push({ item: hit.item, cls: hit.cls, reason: 'missing', checked: false });
+  }
+  return rows;
+}
+
+// Settings (1.17.0), all absent by default (Principle 5): vaultTaskFolders
+// and vaultTaskTags (lists; tags without '#'), vaultTaskClassByNote
+// ({ note path: class id }, the classes picked in the preview).
+function vaultTaskList(text, isTags) {
+  const out = [];
+  for (const raw of String(text || '').split(isTags ? /[\s,]+/ : /[\n,]+/)) {
+    const v = isTags ? normTag(raw) : raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (v && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+function vaultTaskOn(settings) {
+  return !!settings && ((settings.vaultTaskFolders || []).length > 0 || (settings.vaultTaskTags || []).length > 0);
+}
+
+// A note's own tags from its frontmatter: tags/tag, a list or a string.
+function frontmatterTags(fm) {
+  if (!fm) return [];
+  const out = [];
+  for (const k of ['tags', 'tag']) {
+    const v = fm[k];
+    const list = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[\s,]+/) : []);
+    for (const t of list) { const n = normTag(t); if (n) out.push(n); }
+  }
+  return out;
+}
+
+// Reads one note's tasks (design §1, §3). Lines in code blocks are left
+// out, and so are Hold Course's own lines (^hc- IDs). The note's tags are
+// its frontmatter tags plus tags on lines that aren't tasks; a tag on a
+// task line counts for that line only. Returns [{ line, text, parsed }]
+// for the lines that count, or [] when none do.
+function readVaultNote(path, text, fmTags, opts) {
+  const lines = String(text || '').split(/\r?\n/);
+  const tasks = [];
+  const noteTags = (fmTags || []).map(normTag);
+  let fence = null;
+  lines.forEach((l, i) => {
+    const f = l.match(/^\s*(```+|~~~+)/);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; return; }
+    if (fence) return;
+    const parsed = parseVaultTaskLine(l);
+    if (parsed) {
+      if (parsed.blockId && /^hc-/.test(parsed.blockId)) return;
+      if (parsed.title) tasks.push({ line: i, text: l, parsed });
+      return;
+    }
+    for (const m of (l.match(/(^|\s)#[^\s#]+/g) || [])) noteTags.push(normTag(m));
+  });
+  return tasks.filter(t => vaultTaskIncluded(path, noteTags, t.parsed.tags, opts));
+}
+
+// The scan (design §1–4): notes [{ path, text, fmTags }] → { found, scanned }
+// for planVaultImport. Notes are read in path order, so "the first wins"
+// (the same ID twice) is the same every time.
+function collectVaultTasks(notes, classes, opts) {
+  const found = [], scanned = [];
+  const sorted = [...(notes || [])].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const n of sorted) {
+    if (n.path === opts.skipPath || String(n.path).startsWith('.trash/') || !String(n.path).endsWith('.md')) continue;
+    scanned.push(n.path);
+    for (const t of readVaultNote(n.path, n.text, n.fmTags, opts)) {
+      const task = { path: n.path, line: t.line, text: t.text, parsed: t.parsed, uid: vaultTaskUid(n.path, t.parsed) };
+      task.match = matchVaultTaskClass({ ...t.parsed, path: n.path }, classes, opts);
+      found.push(task);
+    }
+  }
+  return { found, scanned };
+}
+
+// The note's values for one task, in the fields Hold Course compares.
+function vaultNoteValues(t) {
+  return { title: t.parsed.title, dueDate: t.parsed.dueDate || '', status: vaultMarkStatus(t.parsed.mark) };
+}
+
+// What an item keeps of its line: where it is and what was read last.
+function vaultTaskSource(t) {
+  return { kind: 'vault-task', path: t.path, format: t.parsed.format, seen: vaultNoteValues(t) };
+}
+
+// A field's new value on the item. Status: a box left open doesn't undo
+// in progress (choice 3, as in task sync).
+function vaultSetField(item, field, value) {
+  if (field === 'status') {
+    if (!value) return;
+    if (value === 'not-started' && item.status === 'in-progress') return;
+    item.status = value;
+  } else if (field === 'dueDate') {
+    item.dueDate = value || '';
+    if (!value) delete item.dueTime;
+  } else {
+    item.title = value;
+  }
+}
+
+// An import refreshes what an item last saw, which also clears write-back's
+// holds, so a line that was out of date is tried again. An Operon repeat's
+// hold stays: that line still can't be ticked from here.
+function vaultKeepHold(prev, next) {
+  if (prev && prev.held && prev.held.why === 'repeat') next.held = prev.held;
+  return next;
+}
+
+// Commit (design §5–7): applies the checked parts of a plan.
+//  new rows: added through opts.add(cls, fields) (the plugin's
+//    addAssignment), with uid and source; a class picked in the preview
+//    (row.picked) is remembered for the note through opts.remember.
+//  changed rows: the checked fields; every field's note value is then
+//    "seen", so a field left unchecked (Hold Course wins) isn't offered again.
+//  same rows: seen and path refreshed.
+//  gone rows: checked → opts.remove(cls, item). Unless the row is matched
+//    by "Same task?" (row.sameAs = a new row): the item takes the new line's
+//    uid and path, and the note's changes where Hold Course didn't change
+//    the field; that new row isn't added.
+// Returns { added, updated, removed, relinked, skipped } (skipped: checked
+// new rows with no class).
+function applyVaultPlan(rows, opts) {
+  const out = { added: 0, updated: 0, removed: 0, relinked: 0, skipped: 0 };
+  const taken = new Set((rows.gone || []).filter(g => g.sameAs).map(g => g.sameAs));
+  for (const row of (rows.new || [])) {
+    if (!row.checked || taken.has(row)) continue;
+    if (!row.cls) { out.skipped++; continue; }
+    const t = row.task;
+    const item = opts.add(row.cls, { title: t.parsed.title, type: 'Other', dueDate: t.parsed.dueDate || '' });
+    if (!item) continue;
+    vaultSetField(item, 'status', vaultMarkStatus(t.parsed.mark));
+    item.uid = t.uid;
+    item.source = vaultTaskSource(t);
+    if (row.picked && opts.remember) opts.remember(t.path, row.cls.id);
+    out.added++;
+  }
+  for (const row of (rows.changed || [])) {
+    let n = 0;
+    for (const f of row.fields) if (f.checked) { vaultSetField(row.item, f.field, f.to); n++; }
+    row.item.source = vaultKeepHold(row.item.source, vaultTaskSource(row.task));
+    if (n) out.updated++;
+  }
+  for (const row of (rows.same || [])) row.item.source = vaultKeepHold(row.item.source, vaultTaskSource(row.task));
+  for (const row of (rows.gone || [])) {
+    if (row.sameAs) {
+      const t = row.sameAs.task;
+      const seen = (row.item.source && row.item.source.seen) || {};
+      const note = vaultNoteValues(t);
+      const hc = { title: row.item.title, dueDate: row.item.dueDate || '', status: vaultItemStatus(row.item) };
+      for (const f of VT_FIELDS) if (!(f in seen) || hc[f] === seen[f]) vaultSetField(row.item, f, note[f]);
+      row.item.uid = t.uid;
+      row.item.source = vaultTaskSource(t);
+      out.relinked++;
+    } else if (row.checked) {
+      opts.remove(row.cls, row.item);
+      out.removed++;
+    }
+  }
+  return out;
+}
+
+// A note or folder renamed in Obsidian: imported items, remembered classes,
+// and the folder list follow it. A uid holding the path (block, Dataview,
+// title) is rewritten with it. remap(path) → new path or null. Returns the
+// number of changes.
+function vaultTaskRemap(data, remap) {
+  let count = 0;
+  for (const sem of (data.semesters || [])) {
+    for (const cls of (sem.classes || [])) {
+      forEachClassAssignment(cls, (a) => {
+        const src = a && a.source;
+        if (!src || src.kind !== 'vault-task') return;
+        const next = remap(src.path);
+        if (!next) return;
+        const m = String(a.uid || '').match(/^(block|dataview|title):/);
+        if (m && a.uid.startsWith(`${m[1]}:${src.path}#`)) a.uid = `${m[1]}:${next}#` + a.uid.slice(m[0].length + src.path.length + 1);
+        src.path = next;
+        count++;
+      });
+    }
+  }
+  const s = data.settings || {};
+  if (s.vaultTaskClassByNote) {
+    for (const p of Object.keys(s.vaultTaskClassByNote)) {
+      const next = remap(p);
+      if (next) { s.vaultTaskClassByNote[next] = s.vaultTaskClassByNote[p]; delete s.vaultTaskClassByNote[p]; count++; }
+    }
+  }
+  if (s.vaultTaskFolders) {
+    s.vaultTaskFolders = s.vaultTaskFolders.map(f => { const next = remap(f); if (next) count++; return next || f; });
+  }
+  return count;
+}
+
+// ─── Vault-task write-back (1.17.0, design §8) ───────────────────────────────
+// With write-back on (Settings → Import), marking an imported item done or
+// not done in Hold Course ticks or unticks its line in the note, with a done
+// date in the line's own format. Only done ↔ not done is written; in
+// progress stays Hold Course's. The line is found by the item's uid. A line
+// that's gone, or whose title or due date isn't what was last imported, is
+// left alone, and the next import sorts it out.
+
+// Items whose done state differs from what was last seen in their note,
+// unless write-back already declined that state (source.held).
+function vaultWriteBackPending(sem) {
+  const out = [];
+  for (const { item } of vaultTaskIndex(sem).values()) {
+    const src = item.source;
+    if (!src.path || !src.seen || !src.seen.status) continue;
+    const done = isDoneLike(item.status);
+    if (done === (src.seen.status === 'done')) continue;
+    if (src.held && src.held.done === done) continue;
+    out.push(item);
+  }
+  return out;
+}
+
+// Operon's modified stamp: local time, YYYY-MM-DDTHH:MM:SS.
+function vaultLocalStamp(d) {
+  return `${isoOfDate(d)}T${hhmmOfDate(d)}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+// A ^block-id not used in the note yet. Not "hc-": those are task sync's.
+function vaultNewBlockId(text) {
+  let id;
+  do { id = 'task-' + Math.random().toString(36).slice(2, 8); } while (id.length < 11 || String(text).includes('^' + id));
+  return id;
+}
+
+// A field goes before a trailing ^block-id, or at the end.
+function vaultAppendField(line, field) {
+  const m = line.match(/^(.*?)(\s\^[A-Za-z0-9-]+\s*)$/);
+  return m ? `${m[1].replace(/\s+$/, '')} ${field}${m[2]}` : `${line.replace(/\s+$/, '')} ${field}`;
+}
+function vaultSetMark(line, mark) { return line.replace(/^(\s*[-*+] \[).(\])/, (_, a, b) => a + mark + b); }
+
+// One line ticked (done) or unticked, the way its format does it:
+//  Operon: the box, {{dateCompleted:: }} and {{datetimeModified:: }}, as
+//    Operon's own tick writes them. A repeating one is left alone: a raw
+//    tick doesn't make Operon's next occurrence (tested, Operon 4.9.0).
+//  Tasks or plain, with the Tasks plugin on: what its API returns
+//    (opts.toggle), which makes the next one of a 🔁 task and may return no
+//    line at all (🏁 delete).
+//  Tasks without the plugin: the box and ✅ date; a 🔁 line warns that the
+//    next one wasn't made. Dataview: the box and [completion:: ]. Plain:
+//    the box.
+// Returns { lines, warn } or { skip }.
+function vaultToggleLine(line, parsed, done, opts) {
+  if (parsed.format === 'operon') {
+    if (parsed.repeating) return { skip: 'repeat' };
+    let l = vaultSetMark(line.replace(/\s*\{\{\s*(dateCompleted|datetimeModified)::[^}]*\}\}/g, ''), done ? 'x' : ' ');
+    if (done) l = vaultAppendField(l, `{{dateCompleted:: ${opts.today}}}`);
+    return { lines: [vaultAppendField(l, `{{datetimeModified:: ${opts.stamp}}}`)], warn: null };
+  }
+  if ((parsed.format === 'tasks' || parsed.format === 'plain') && opts.toggle) {
+    let r = null;
+    try { r = opts.toggle(line); } catch (e) { r = null; }
+    if (typeof r === 'string') return { lines: r === '' ? [] : r.split(/\r?\n/), warn: null };
+  }
+  let l = vaultSetMark(line, done ? 'x' : ' ');
+  let warn = null;
+  if (parsed.format === 'tasks') {
+    l = l.replace(/\s*✅️?\s*\d{4}-\d{2}-\d{2}/u, '');
+    if (done) { l = vaultAppendField(l, `✅ ${opts.today}`); if (parsed.repeating) warn = 'repeat'; }
+  } else if (parsed.format === 'dataview') {
+    l = l.replace(/\s*[\[(]\s*completion::[^\])]*[\])]/i, '');
+    if (done) l = vaultAppendField(l, `[completion:: ${opts.today}]`);
+  }
+  return { lines: [l], warn };
+}
+
+// Write-back for one note: items are the imported items whose line is in it.
+// Returns { text, results }, a result per item:
+//  { item, ok: true, status, uid, same, warn }: status is the note's now
+//    (same: it already matched, nothing written); uid changes when a line
+//    with no ID of its own got a ^block-id (design Q3), which makes every
+//    later match exact.
+//  { item, ok: false, why }: 'missing' (no line with its uid), 'changed'
+//    (title or due date not what was last imported, or cancelled), 'repeat'
+//    (a repeating Operon task: tick it in Operon).
+// A line that got a block ID earlier, when this item's uid wasn't saved
+// (reloaded mid-run), is still found by its title.
+function vaultWriteBack(path, text, items, opts) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const results = [];
+  const find = (uid) => {
+    let fence = null, fallback = -1, fp = null;
+    for (let i = 0; i < lines.length; i++) {
+      const f = lines[i].match(/^\s*(```+|~~~+)/);
+      if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
+      if (fence) continue;
+      const p = parseVaultTaskLine(lines[i]);
+      if (!p || !p.title || (p.blockId && /^hc-/.test(p.blockId))) continue;
+      if (vaultTaskUid(path, p) === uid) return { at: i, parsed: p };
+      if (fallback < 0 && uid.startsWith('title:') && p.id && p.id.kind === 'block' && /^task-/.test(p.id.value)
+        && vaultTaskUid(path, { title: p.title }) === uid) { fallback = i; fp = p; }
+    }
+    return fallback >= 0 ? { at: fallback, parsed: fp, uid: vaultTaskUid(path, fp) } : null;
+  };
+  for (const item of (items || [])) {
+    const seen = (item.source && item.source.seen) || {};
+    const done = isDoneLike(item.status);
+    const hit = find(String(item.uid || ''));
+    if (!hit) { results.push({ item, ok: false, why: 'missing' }); continue; }
+    const parsed = hit.parsed;
+    let uid = hit.uid || item.uid;
+    const noteStatus = vaultMarkStatus(parsed.mark);
+    if (!noteStatus || parsed.title !== seen.title || (parsed.dueDate || '') !== (seen.dueDate || '')) {
+      results.push({ item, ok: false, why: 'changed' });
+      continue;
+    }
+    if ((noteStatus === 'done') === done) { results.push({ item, ok: true, status: noteStatus, uid, same: true, warn: null }); continue; }
+    let line = lines[hit.at];
+    if (!parsed.id && opts.blockId) {
+      const id = opts.blockId(lines.join('\n'));
+      line = line.replace(/\s+$/, '') + ' ^' + id;
+      uid = `block:${path}#${id}`;
+    }
+    const r = vaultToggleLine(line, parsed, done, opts);
+    if (r.skip) { results.push({ item, ok: false, why: r.skip }); continue; }
+    lines.splice(hit.at, 1, ...r.lines);
+    results.push({ item, ok: true, status: done ? 'done' : 'not-started', uid, same: false, warn: r.warn });
+  }
+  return { text: lines.join(eol), results };
+}
+
+// The notice lines for what write-back left alone or couldn't finish.
+function vaultWriteBackMessages(results) {
+  const out = [];
+  for (const r of (results || [])) {
+    const t = `"${r.item.title}"`;
+    const note = String((r.item.source && r.item.source.path) || '').split('/').pop().replace(/\.md$/, '');
+    if (r.ok && r.warn === 'repeat') out.push(`${t} was ticked in ${note}, but the Tasks plugin is off, so its next repeat wasn't made.`);
+    else if (r.why === 'missing') out.push(`${t}: its line in ${note} wasn't found, so nothing was ticked there.`);
+    else if (r.why === 'changed') out.push(`${t}: its line in ${note} changed since the last import, so it was left alone. Import tasks to bring it up to date.`);
+    else if (r.why === 'repeat') out.push(`${t} repeats in Operon: tick it in ${note} with Operon too, so Operon makes the next one.`);
+  }
+  return out;
 }
 
 // Monday of the week holding an ISO date.
@@ -2838,7 +3383,7 @@ function parseSemesterName(name) {
 }
 
 // F5 groundwork: whether a status counts as finished. Only 'done' today;
-// later states (submitted, graded, returned — 1.19.0) join here, so every
+// later states (submitted, graded, returned — 1.20.0) join here, so every
 // "is it finished?" check changes in one place. Labels, CSS state classes,
 // and the done/not-done toggles still name 'done' directly: they're about
 // that one state, not "finished". (2026-10-15)
@@ -4505,6 +5050,7 @@ class HoldCoursePlugin extends Plugin {
     this.addCommand({ id: 'export-csv', name: 'Export items as CSV', callback: () => this.exportCsv() });
     this.addCommand({ id: 'export-backup', name: 'Export backup (JSON)', callback: () => this.exportBackup() });
     this.addCommand({ id: 'restore-backup', name: 'Restore backup (JSON)', callback: () => this.startRestore() }); // 1.16.0
+    this.addCommand({ id: 'import-vault-tasks', name: 'Import tasks from notes', callback: () => this.startVaultImport() }); // 1.17.0
 
     // #71: daily note agenda. The block is live: nothing is written into the
     // note. Each rendered block registers itself and is dropped when Obsidian
@@ -5021,6 +5567,8 @@ class HoldCoursePlugin extends Plugin {
       const next = remap(taskSyncPath(this.data.settings));
       if (next && /\.md$/i.test(next)) { setTaskSyncPath(this.data.settings, next); count++; }
     }
+    // 1.17.0: imported tasks, remembered classes, and the folder list.
+    count += vaultTaskRemap(this.data, remap);
     // #44: the syllabus folder setting follows a renamed folder too.
     if (this.data.settings) fix(this.data.settings, 'syllabusFolder');
     // 1.14.0: and the notes folder and template settings.
@@ -5053,6 +5601,163 @@ class HoldCoursePlugin extends Plugin {
     this.refreshTodayView();
     if (this.data.settings && this.data.settings.calendarAutoUpdate) this._queueCalendar();
     if (this.data.settings && this.data.settings.taskSync) this._queueTasks(2000); // #73
+    if (this.data.settings && this.data.settings.vaultTaskWriteBack) this._queueWriteBack(); // 1.17.0
+  }
+
+  // ─── Vault-task import (1.17.0) ────────────────────────────────────────────
+  // The scan: every note in a listed folder, and every note where a listed
+  // tag appears (by Obsidian's index; a note not indexed yet is read anyway).
+  // Hold Course's tasks note and .trash are left out. Returns
+  // { found, scanned } for planVaultImport, or null with no semester.
+  async scanVaultTasks() {
+    const settings = this.data.settings;
+    const sem = this.getCurrentSemester();
+    if (!sem) return null;
+    const folders = settings.vaultTaskFolders || [];
+    const tags = (settings.vaultTaskTags || []).map(normTag).filter(Boolean);
+    const skipPath = taskSyncPath(settings);
+    const cache = this.app.metadataCache;
+    const hit = (t) => { const n = normTag(t); return tags.some(w => n === w || n.startsWith(w + '/')); };
+    const notes = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const path = file.path;
+      if (path === skipPath || path.startsWith('.trash/')) continue;
+      const meta = cache && cache.getFileCache ? cache.getFileCache(file) : null;
+      if (!vaultTaskFolderMatch(path, folders)) {
+        if (!tags.length) continue;
+        if (meta) {
+          const all = [...frontmatterTags(meta.frontmatter), ...((meta.tags || []).map(t => t.tag))];
+          if (!all.some(hit)) continue;
+        }
+      }
+      const text = await this.app.vault.cachedRead(file);
+      notes.push({ path, text, fmTags: frontmatterTags(meta && meta.frontmatter) });
+    }
+    const classFolders = new Map((sem.classes || []).map(c => [c.id, this.classNotesFolder(c)]));
+    return collectVaultTasks(notes, sem.classes || [], {
+      folders, tags, skipPath, classFolders, remembered: settings.vaultTaskClassByNote || {},
+    });
+  }
+
+  // "Import tasks from notes": scan, then the preview (or a notice when
+  // there's nothing to show).
+  async startVaultImport(onDone) {
+    const settings = this.data.settings;
+    if (!vaultTaskOn(settings)) {
+      new Notice('Choose the folders or tags to read tasks from first, in Settings → Import.');
+      return;
+    }
+    const sem = this.getCurrentSemester();
+    if (!sem) { new Notice('Add a semester first: imported tasks go into its classes.'); return; }
+    const scan = await this.scanVaultTasks();
+    if (!scan) return;
+    const index = vaultTaskIndex(sem);
+    const plan = planVaultImport(scan.found, index, scan.scanned);
+    if (!plan.empty && !plan.new.length && !plan.changed.length && !plan.gone.length) {
+      new Notice(plan.unchanged
+        ? `Nothing new: the ${plan.unchanged === 1 ? 'task' : plan.unchanged + ' tasks'} in your notes already match Hold Course.`
+        : `No open tasks found in ${scan.scanned.length === 1 ? '1 note' : scan.scanned.length + ' notes'}.`);
+      return;
+    }
+    new VaultImportModal(this.app, this, sem, plan, scan, onDone).open();
+  }
+
+  // Commit the preview's choices (applyVaultPlan), save once, and say what
+  // happened.
+  async applyVaultImport(sem, plan) {
+    const settings = this.data.settings;
+    const res = applyVaultPlan(plan, {
+      add: (cls, f) => this.addAssignment(sem.id, cls.id, null, f),
+      remove: (cls, item) => this.deleteAssignment(sem.id, cls.id, item.id),
+      remember: (path, classId) => {
+        if (!settings.vaultTaskClassByNote) settings.vaultTaskClassByNote = {};
+        settings.vaultTaskClassByNote[path] = classId;
+      },
+    });
+    await this.save();
+    this.refreshMainView();
+    const parts = [];
+    if (res.added) parts.push(`${res.added} added`);
+    if (res.updated) parts.push(`${res.updated} updated`);
+    if (res.relinked) parts.push(`${res.relinked} matched to a renamed line`);
+    if (res.removed) parts.push(`${res.removed} removed`);
+    new Notice(parts.length ? `Tasks imported: ${parts.join(', ')}.` : 'Nothing was changed.');
+    return res;
+  }
+
+  // ─── Vault-task write-back (1.17.0, design §8) ─────────────────────────────
+  // Each save queues a run; a run writes the notes whose imported items'
+  // done state changed in Hold Course (vaultWriteBackPending), one
+  // app.vault.process per note, then saves what was written as "seen". The
+  // save after it finds nothing more to do.
+  _queueWriteBack() {
+    clearTimeout(this._wbTimer);
+    this._wbTimer = setTimeout(() => { this._wbTimer = null; this.writeBackVaultTasks(); }, 1000);
+  }
+
+  // The Tasks plugin's API, when Tasks is on and has the toggle (7.2.0+).
+  _tasksApi() {
+    if (!this._tasksPluginOn()) return null;
+    const p = this.app.plugins && this.app.plugins.plugins && this.app.plugins.plugins[TASKS_PLUGIN_ID];
+    const api = p && p.apiV1;
+    return api && typeof api.executeToggleTaskDoneCommand === 'function' ? api : null;
+  }
+
+  async writeBackVaultTasks() {
+    if (!this.data.settings.vaultTaskWriteBack) return;
+    if (this._wbBusy) { this._wbAgain = true; return; }
+    this._wbBusy = true;
+    try {
+      const data = this.data;
+      const pending = vaultWriteBackPending(this.getCurrentSemester());
+      if (!pending.length) return;
+      const byPath = new Map();
+      for (const a of pending) {
+        const p = a.source.path;
+        if (!byPath.has(p)) byPath.set(p, []);
+        byPath.get(p).push(a);
+      }
+      const now = new Date();
+      const api = this._tasksApi();
+      const all = [];
+      for (const [path, items] of byPath) {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!file || file.children) { for (const item of items) all.push({ item, ok: false, why: 'missing' }); continue; }
+        let results = [];
+        await this.app.vault.process(file, (text) => {
+          const r = vaultWriteBack(path, text, items, {
+            today: isoOfDate(now),
+            stamp: vaultLocalStamp(now),
+            toggle: api ? (line) => api.executeToggleTaskDoneCommand(line, path) : null,
+            blockId: vaultNewBlockId,
+          });
+          results = r.results;
+          return r.text;
+        });
+        all.push(...results);
+        if (this.data !== data) return; // reloaded from disk: the next save tries again
+      }
+      for (const r of all) {
+        const src = r.item.source;
+        if (r.ok) {
+          src.seen.status = r.status;
+          r.item.uid = r.uid;
+          delete src.held;
+        } else {
+          src.held = { done: isDoneLike(r.item.status), why: r.why };
+        }
+      }
+      await this.save();
+      this.refreshMainView();
+      const msgs = vaultWriteBackMessages(all);
+      if (msgs.length) new Notice(msgs.join('\n'), 10000);
+    } catch (e) {
+      console.error('Hold Course: writing back to notes failed', e);
+      new Notice('Hold Course couldn\'t tick a task in your notes: ' + (e.message || e));
+    } finally {
+      this._wbBusy = false;
+      if (this._wbAgain) { this._wbAgain = false; this._queueWriteBack(); }
+    }
   }
 
   // ─── Semester helpers ──────────────────────────────────────────────────────
@@ -6878,6 +7583,7 @@ class HoldCourseSettingTab extends PluginSettingTab {
       },
       Reminders: el => this._renderReminders(el),
       Export: el => this._renderExport(el),
+      Import: el => this._renderVaultImport(el), // 1.17.0
     };
     if (!tabs[this.plugin._settingsTab]) this.plugin._settingsTab = 'Display';
 
@@ -7065,6 +7771,55 @@ class HoldCourseSettingTab extends PluginSettingTab {
       });
     choice('Group tasks by', 'Due date: Overdue, Today, Next 7 days, Later, No due date. Class: a heading for each class.', 'taskSyncGroupBy', TASK_GROUP_BY, 'due');
     choice('Task format', 'How due dates are written. Tasks: 📅 2026-11-20, which the Tasks plugin reads (and is readable without it). Dataview: [due:: 2026-11-20]. Plain: due 2026-11-20. Every format syncs the same way.', 'taskSyncFormat', TASK_FORMATS, 'tasks');
+  }
+
+  // 1.17.0: tasks from notes. Folders and tags are saved when the box is
+  // left. The button and the remembered classes show once something is listed.
+  _renderVaultImport(containerEl) {
+    const settings = this.plugin.data.settings;
+    new Setting(containerEl).setName('Tasks from notes').setHeading();
+    containerEl.createEl('p', {
+      cls: 'setting-item-description',
+      text: 'Brings checkbox tasks from your own notes into Hold Course as assignments (type Other), with their due dates. Reads plain checkboxes and the Tasks, Dataview, and Operon formats. Each import shows a preview first, and importing again updates what came in before instead of adding copies. Your notes aren\'t changed unless you turn on ticking them below.',
+    });
+    const list = (name, desc, key, isTags, placeholder, multi) => new Setting(containerEl)
+      .setName(name).setDesc(desc)
+      .addTextArea(t => {
+        t.setPlaceholder(placeholder);
+        t.setValue((settings[key] || []).map(v => (isTags ? '#' + v : v)).join(multi ? '\n' : ' '));
+        t.inputEl.addEventListener('change', async () => {
+          const v = vaultTaskList(t.getValue(), isTags);
+          if (v.length) settings[key] = v; else delete settings[key];
+          await this.plugin.save();
+          this.display();
+        });
+      });
+    list('Folders', 'One per line. Every task in a note in these folders (and their subfolders) is read.', 'vaultTaskFolders', false, 'Courses/BIB 212', true);
+    list('Tags', 'A task with one of these tags, or in a note with one, is read. #hc also covers #hc/bib212.', 'vaultTaskTags', true, '#hc', false);
+    if (!vaultTaskOn(settings)) return;
+
+    new Setting(containerEl)
+      .setName('Import tasks')
+      .setDesc('A task goes to the class whose code is on its line (#BIB212, or "BIB 212" in the text), or whose notes folder holds the note. Otherwise the preview asks, and remembers the class for that note. Current semester only.')
+      .addButton(b => b.setButtonText('Import tasks…').setCta().onClick(() => this.plugin.startVaultImport(() => this.display())));
+    new Setting(containerEl)
+      .setName('Tick tasks in your notes too')
+      .setDesc('When an imported task is marked done (or not done) in Hold Course, its checkbox in your note follows, with a done date in the line\'s own format. With the Tasks plugin on, Tasks does the ticking, so repeating tasks make their next one. A line with no ID of its own gets a ^block-id the first time, so it can always be found. A line that changed since the last import is left alone, and so is a repeating Operon task: tick that one in Operon.')
+      .addToggle(tg => tg.setValue(!!settings.vaultTaskWriteBack).onChange(async on => {
+        if (on) settings.vaultTaskWriteBack = true; else delete settings.vaultTaskWriteBack;
+        await this.plugin.save();
+      }));
+    const remembered = Object.keys(settings.vaultTaskClassByNote || {}).length;
+    if (remembered) {
+      new Setting(containerEl)
+        .setName('Remembered classes')
+        .setDesc(`The class picked in the preview is remembered for ${remembered === 1 ? '1 note' : remembered + ' notes'}. Forget them to be asked again.`)
+        .addButton(b => b.setButtonText('Forget').onClick(async () => {
+          delete settings.vaultTaskClassByNote;
+          await this.plugin.save();
+          this.display();
+        }));
+    }
   }
 
   // 1.16.0: the heavy-week warning. On by default; options show while it's on.
@@ -15737,6 +16492,199 @@ class TaskSyncOffModal extends Modal {
     this.onChoose = null;
     if (cb) cb(this.choice);
   }
+}
+
+// 1.17.0: the preview for "Import tasks from notes" (F1: parse → preview →
+// commit, the restore pattern). New, Changed, No longer found, and a count
+// of the rest. Every row has a box; Import applies the ticked ones. A new
+// task with no class asks for one, and the choice fills the other tasks
+// from that note. "Same task?" matches a line that's no longer found to a
+// new one (a retitled or moved line). Design: Vault task import design.md.
+const VT_FIELD_LABELS = { title: 'Title', dueDate: 'Due', status: 'Status' };
+const VT_STATUS_LABELS = { 'not-started': 'Not started', 'in-progress': 'In progress', done: 'Done' };
+function vaultFieldText(field, v) {
+  if (field === 'status') return VT_STATUS_LABELS[v] || v || '—';
+  if (field === 'dueDate') return v ? formatDate(v) : 'no date';
+  return v || '—';
+}
+
+class VaultImportModal extends Modal {
+  constructor(app, plugin, sem, plan, scan, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.sem = sem;
+    this.plan = plan;
+    this.scan = scan;
+    this.onDone = onDone;
+    this.classes = (sem.classes || []).filter(c => !isClassInactive(c));
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass('hc-modal');
+    contentEl.addClass('hc-vt-modal');
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: 'Import tasks from notes' });
+    const plan = this.plan;
+    const notes = this.scan.scanned.length;
+    if (plan.empty) {
+      contentEl.createEl('p', {
+        cls: 'hc-modal-body hc-modal-warning',
+        text: `No tasks were found in the listed folders and tags, though ${this._count(vaultTaskIndex(this.sem).size, 'item')} came from notes before. A folder may have been renamed, or a sync may not have finished, so nothing was changed. Check Settings → Import.`,
+      });
+      const footer = contentEl.createDiv('hc-modal-footer');
+      footer.createEl('button', { cls: 'hc-btn', text: 'Close' }).addEventListener('click', () => this.close());
+      return;
+    }
+    const bits = [];
+    if (plan.new.length) bits.push(`${plan.new.length} new`);
+    if (plan.changed.length) bits.push(`${plan.changed.length} changed`);
+    if (plan.gone.length) bits.push(`${plan.gone.length} no longer found`);
+    if (plan.unchanged) bits.push(`${plan.unchanged} unchanged`);
+    contentEl.createEl('p', { cls: 'hc-modal-body', text: `Read ${this._count(notes, 'note')}: ${bits.join(', ')}. Only the ticked rows are applied.` });
+
+    const list = contentEl.createDiv('hc-vt-list');
+    this.selects = [];
+    if (plan.new.length) this._renderNew(list);
+    if (plan.changed.length) this._renderChanged(list);
+    if (plan.gone.length) this._renderGone(list);
+
+    this.hintEl = contentEl.createEl('p', { cls: 'hc-modal-body hc-vt-hint' });
+    const footer = contentEl.createDiv('hc-modal-footer');
+    const cancelBtn = footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' });
+    cancelBtn.addEventListener('click', () => this.close());
+    this.okBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Import' });
+    this.okBtn.addEventListener('click', async () => {
+      if (this._needClass().length) return;
+      this.okBtn.disabled = true;
+      cancelBtn.disabled = true;
+      await this.plugin.applyVaultImport(this.sem, this.plan);
+      this.close();
+      if (this.onDone) this.onDone();
+    });
+    this._refresh();
+  }
+
+  _count(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+
+  _check(parent, checked, onChange) {
+    const cb = parent.createEl('input', { type: 'checkbox', cls: 'hc-vt-check' });
+    cb.type = 'checkbox';
+    cb.checked = !!checked;
+    cb.addEventListener('change', () => { onChange(cb.checked); this._refresh(); });
+    return cb;
+  }
+
+  _section(parent, text) {
+    parent.createEl('h3', { cls: 'hc-vt-head', text });
+  }
+
+  _renderNew(parent) {
+    this._section(parent, `New (${this.plan.new.length})`);
+    for (const row of this.plan.new) {
+      const el = parent.createDiv('hc-vt-row');
+      row.el = el;
+      this._check(el, row.checked, v => { row.checked = v; });
+      const main = el.createDiv('hc-vt-main');
+      main.createDiv({ cls: 'hc-vt-title', text: row.task.parsed.title });
+      const due = row.task.parsed.dueDate ? `Due ${formatDate(row.task.parsed.dueDate)} · ` : '';
+      main.createDiv({ cls: 'hc-vt-meta', text: due + row.task.path });
+      const sel = el.createEl('select', { cls: 'dropdown hc-vt-class' });
+      sel.createEl('option', { text: 'Choose a class…', value: '' }).value = '';
+      for (const c of this.classes) sel.createEl('option', { text: classLabel(c), value: c.id }).value = c.id;
+      sel.value = row.cls ? row.cls.id : '';
+      sel.addEventListener('change', () => this._pickClass(row, sel.value));
+      this.selects.push({ row, sel });
+    }
+  }
+
+  // A class picked for one task fills the other tasks from its note that
+  // have none yet, and is remembered for the note on Import.
+  _pickClass(row, classId) {
+    const cls = this.classes.find(c => c.id === classId) || null;
+    row.cls = cls;
+    row.picked = !!cls;
+    if (cls) {
+      for (const s of this.selects) {
+        if (s.row !== row && !s.row.cls && s.row.task.path === row.task.path) {
+          s.row.cls = cls; s.row.picked = true; s.sel.value = cls.id;
+        }
+      }
+    }
+    this._refresh();
+  }
+
+  _renderChanged(parent) {
+    this._section(parent, `Changed in the note (${this.plan.changed.length})`);
+    for (const row of this.plan.changed) {
+      const box = parent.createDiv('hc-vt-item');
+      box.createDiv({ cls: 'hc-vt-title', text: row.item.title });
+      box.createDiv({ cls: 'hc-vt-meta', text: `${classLabel(row.cls)} · ${row.task.path}` });
+      for (const f of row.fields) {
+        const el = box.createDiv('hc-vt-row hc-vt-field');
+        this._check(el, f.checked, v => { f.checked = v; });
+        const main = el.createDiv('hc-vt-main');
+        main.createDiv({ text: `${VT_FIELD_LABELS[f.field]}: ${vaultFieldText(f.field, f.from)} → ${vaultFieldText(f.field, f.to)}` });
+        if (f.conflict) main.createDiv({ cls: 'hc-vt-meta hc-vt-conflict', text: 'Changed in Hold Course too. Hold Course\'s is kept unless you tick this.' });
+      }
+    }
+  }
+
+  _renderGone(parent) {
+    this._section(parent, `No longer found (${this.plan.gone.length})`);
+    parent.createDiv({ cls: 'hc-vt-meta', text: 'Kept in Hold Course unless ticked. Ticking one removes it from Hold Course.' });
+    const offers = this.plan.new;
+    for (const row of this.plan.gone) {
+      const el = parent.createDiv('hc-vt-row');
+      const cb = this._check(el, row.checked, v => { row.checked = v; });
+      row.cb = cb;
+      const main = el.createDiv('hc-vt-main');
+      main.createDiv({ cls: 'hc-vt-title', text: row.item.title });
+      const where = (row.item.source && row.item.source.path) || '';
+      main.createDiv({ cls: 'hc-vt-meta', text: `${classLabel(row.cls)} · ${row.reason === 'cancelled' ? 'cancelled in ' : 'was in '}${where}` });
+      if (row.reason !== 'missing' || !offers.length) continue;
+      // Same task? Lines from the same note first.
+      const sel = el.createEl('select', { cls: 'dropdown hc-vt-same' });
+      sel.createEl('option', { text: 'Same task as…', value: '' }).value = '';
+      const order = [...offers.keys()].sort((a, b) => (offers[b].task.path === where) - (offers[a].task.path === where));
+      for (const i of order) {
+        const t = offers[i].task;
+        sel.createEl('option', { text: t.path === where ? t.parsed.title : `${t.parsed.title} (${t.path})`, value: String(i) }).value = String(i);
+      }
+      sel.value = '';
+      sel.addEventListener('change', () => {
+        const prev = row.sameAs;
+        row.sameAs = sel.value === '' ? null : offers[Number(sel.value)];
+        if (prev && prev.el) prev.el.removeClass('hc-vt-row--taken');
+        if (row.sameAs) {
+          // One new line can match only one item.
+          for (const other of this.plan.gone) if (other !== row && other.sameAs === row.sameAs) { other.sameAs = null; if (other.sameSel) other.sameSel.value = ''; if (other.cb) other.cb.disabled = false; }
+          if (row.sameAs.el) row.sameAs.el.addClass('hc-vt-row--taken');
+          row.checked = false; cb.checked = false;
+        }
+        cb.disabled = !!row.sameAs;
+        this._refresh();
+      });
+      row.sameSel = sel;
+    }
+  }
+
+  // Ticked new rows still waiting for a class (not those matched by Same task?).
+  _needClass() {
+    const taken = new Set(this.plan.gone.filter(g => g.sameAs).map(g => g.sameAs));
+    return this.plan.new.filter(r => r.checked && !r.cls && !taken.has(r));
+  }
+
+  _refresh() {
+    if (!this.hintEl) return;
+    const need = this._needClass().length;
+    this.hintEl.setText(need
+      ? `Choose a class for ${need === 1 ? 'the ticked task' : need + ' ticked tasks'} without one, or untick ${need === 1 ? 'it' : 'them'}.`
+      : '');
+    if (this.okBtn) this.okBtn.disabled = need > 0;
+  }
+
+  onClose() { this.contentEl.empty(); }
 }
 
 class VaultLinkSuggestModal extends FuzzySuggestModal {
