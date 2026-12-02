@@ -1,4 +1,4 @@
-/* --- Hold Course --- v1.17.0 */
+/* --- Hold Course --- v1.17.1 */
 'use strict';
 
 const {
@@ -5005,7 +5005,8 @@ class HoldCoursePlugin extends Plugin {
     this.applyEinkClass();
     this.applyUiScale();
 
-    this.addSettingTab(new HoldCourseSettingTab(this.app, this));
+    this._settingTab = new HoldCourseSettingTab(this.app, this);
+    this.addSettingTab(this._settingTab);
 
     // saveData directly rather than save() — no views exist yet at this point.
     if (changed) await this.saveData(this.data);
@@ -5258,9 +5259,11 @@ class HoldCoursePlugin extends Plugin {
     window.clearTimeout(this._recheckTimer);
     clearTimeout(this._calTimer);
     clearTimeout(this._taskTimer);
-    document.body.classList.remove('hc-eink');
-    document.body.classList.remove('hc-scaled');
-    document.body.style.removeProperty('--hc-ui-scale');
+    for (const doc of this._hcDocs()) {
+      doc.body.classList.remove('hc-eink');
+      doc.body.classList.remove('hc-scaled');
+      doc.body.style.removeProperty('--hc-ui-scale');
+    }
     // #39: clear the measured offsets alongside the other body-level cleanup
     document.body.style.removeProperty('--hc-root-top');
     document.body.style.removeProperty('--hc-toolbar-h');
@@ -5268,7 +5271,40 @@ class HoldCoursePlugin extends Plugin {
   }
 
   applyEinkClass() {
-    document.body.classList.toggle('hc-eink', this.data.settings.einkMode);
+    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+  }
+
+  // 1.17.1: Obsidian 1.16.0's native interface on phones draws Settings and
+  // the sidebars in documents of their own, and a modal opened while a
+  // sidebar is open goes in the sidebar's. Anything Hold Course looks for or
+  // marks on `document` alone misses those. This lists every document
+  // Hold Course can be showing in: the main one, each Hold Course view's
+  // (Today in a phone sidebar, or a pop-out window on desktop), both
+  // sidebars', and the Settings tab's while it's drawn. On anything older
+  // it's just the main document.
+  _hcDocs() {
+    const docs = new Set([document]);
+    const add = el => { const d = el && el.ownerDocument; if (d && d.body) docs.add(d); };
+    const ws = this.app && this.app.workspace;
+    if (ws) {
+      if (ws.getLeavesOfType) {
+        for (const t of [VIEW_TYPE, TODAY_VIEW_TYPE]) {
+          for (const leaf of ws.getLeavesOfType(t)) add(leaf.view && leaf.view.containerEl);
+        }
+      }
+      add(ws.leftSplit && ws.leftSplit.containerEl);
+      add(ws.rightSplit && ws.rightSplit.containerEl);
+    }
+    if (this._settingsShown()) add(this._settingTab.containerEl);
+    return [...docs];
+  }
+
+  // Hold Course's Settings tab is on screen. Shown from display() until
+  // hide(), and only while it's still in a page, so a missed hide() can't
+  // hold reloads back for good.
+  _settingsShown() {
+    const t = this._settingTab;
+    return !!(t && t._shown && t.containerEl && t.containerEl.isConnected);
   }
 
   // #13: zoom (not font-size) so text, icons, gaps, and padding all scale
@@ -5283,11 +5319,13 @@ class HoldCoursePlugin extends Plugin {
   // — no separate on/off gate needed the way einkMode has one.
   applyUiScale() {
     const scale = uiScaleFor(this.data.settings, !!Platform.isMobile);
-    document.body.style.setProperty('--hc-ui-scale', scale / 100);
     // Gated behind a class (see styles.css) so zoom is genuinely absent at
     // 100%, not just present with a no-op value — zoom is non-standard
     // and carries known compositor quirks.
-    document.body.classList.toggle('hc-scaled', scale !== 100);
+    for (const doc of this._hcDocs()) {
+      doc.body.style.setProperty('--hc-ui-scale', scale / 100);
+      doc.body.classList.toggle('hc-scaled', scale !== 100);
+    }
   }
 
   // #2: fires when an external process (e.g. a sync script) modifies
@@ -5357,11 +5395,17 @@ class HoldCoursePlugin extends Plugin {
   // blur. So: while either is true, wait. Any open modal counts, not just
   // ours — checking all of them is cheaper than being wrong about one.
   // (LiveAQuietLife, 2026-10-03)
+  // 1.17.1: in every document Hold Course shows in (see _hcDocs), plus
+  // Hold Course's Settings tab itself, which on a 1.16.0 phone isn't a
+  // .modal-container in the main page.
   _reloadBlocked() {
-    if (document.querySelector('.modal-container')) return true;
-    const a = document.activeElement;
-    if (a && a.matches && a.matches('input, textarea, select')
-        && a.closest('.hc-root, .hc-today-root')) return true;
+    if (this._settingsShown()) return true;
+    for (const doc of this._hcDocs()) {
+      if (doc.querySelector('.modal-container')) return true;
+      const a = doc.activeElement;
+      if (a && a.matches && a.matches('input, textarea, select')
+          && a.closest('.hc-root, .hc-today-root')) return true;
+    }
     return false;
   }
 
@@ -7561,11 +7605,17 @@ class HoldCourseSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  hide() {
+    this._shown = false;
+    if (super.hide) super.hide();
+  }
+
   // 1.14.0: four tabs, since Notes and Export made one page too long. The
   // open tab is kept on the plugin (not saved), so it survives closing and
   // reopening Settings and every this.display() redraw in this session.
   display() {
     const { containerEl } = this;
+    this._shown = true; // 1.17.1: see _settingsShown
     containerEl.empty();
 
     const tabs = {
@@ -8034,7 +8084,7 @@ class HoldCourseSettingTab extends PluginSettingTab {
       this.plugin.refreshMainView();
       // Redraw after focus settles, then put focus back on the same field.
       setTimeout(() => {
-        const ae = document.activeElement;
+        const ae = (containerEl.ownerDocument || document).activeElement; // 1.17.1: Settings may have its own document
         const key = ae && ae.dataset ? ae.dataset.hcFocus : null;
         this.display();
         if (key) { const el = containerEl.querySelector(`[data-hc-focus="${key}"]`); if (el) el.focus(); }
@@ -10975,7 +11025,7 @@ class HoldCourseView extends ItemView {
     const save = () => {
       this.plugin.save();
       setTimeout(() => {
-        const ae = document.activeElement;
+        const ae = (this.contentEl.ownerDocument || document).activeElement; // 1.17.1
         const key = ae && ae.dataset ? ae.dataset.hcFocus : null;
         this.render(true);
         if (key) { const el = this.contentEl.querySelector(`[data-hc-focus="${key}"]`); if (el) el.focus(); }
@@ -17309,6 +17359,9 @@ class HoldCourseTodayView extends ItemView {
   getIcon()        { return 'calendar-clock'; }
 
   async onOpen()  {
+    // 1.17.1: on a 1.16.0 phone the sidebar has its own document.
+    this.plugin.applyEinkClass();
+    this.plugin.applyUiScale();
     this.render();
     // Re-render when the date rolls over so Today/Tomorrow stay truthful overnight
     this.registerInterval(window.setInterval(() => {
