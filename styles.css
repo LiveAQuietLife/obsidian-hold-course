@@ -404,6 +404,13 @@ body.is-phone .hc-dash-actions {
   gap: 10px;
 }
 
+/* One column when the pane (not the window) is narrow. */
+@container (max-width: 480px) {
+  .hc-class-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .hc-class-card {
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
