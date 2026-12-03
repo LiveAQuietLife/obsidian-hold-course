@@ -5008,6 +5008,11 @@ class HoldCoursePlugin extends Plugin {
     this._settingTab = new HoldCourseSettingTab(this.app, this);
     this.addSettingTab(this._settingTab);
 
+    // EXPERIMENTAL: for companion plugins, reached as
+    // app.plugins.plugins['hold-course'].api.experimental. May change or be
+    // removed in any release; check `version` before relying on it.
+    this.api = { experimental: { version: 1, update: (mutate) => this._experimentalUpdate(mutate) } };
+
     // saveData directly rather than save() — no views exist yet at this point.
     if (changed) await this.saveData(this.data);
     await this._recordDiskStamp();
@@ -5337,6 +5342,35 @@ class HoldCoursePlugin extends Plugin {
   // (LiveAQuietLife, 2026-10-03)
   async onExternalSettingsChange() {
     await this._reloadIfChanged(true);
+  }
+
+  // EXPERIMENTAL (api.experimental.update). `mutate` gets a copy of the data
+  // and must be synchronous: from the clone to the swap there is no await, so
+  // an edit the user makes meanwhile can't land in between and be overwritten.
+  // One save and one repaint per call, and only when something changed.
+  // The caller owns what it changes; nothing is checked except the shape.
+  // Returns what `mutate` returned.
+  async _experimentalUpdate(mutate) {
+    if (typeof mutate !== 'function') throw new Error('Hold Course API: update() takes a function');
+    const draft = structuredClone(this.data);
+    const result = mutate(draft);
+    if (result instanceof Promise) throw new Error('Hold Course API: update() takes a synchronous function');
+    if (!draft || !Array.isArray(draft.semesters)) throw new Error('Hold Course API: update() left no semesters list');
+    if (JSON.stringify(draft) !== JSON.stringify(this.data)) {
+      const prev = this.data;
+      this.data = draft;
+      this._normalizeData();
+      try {
+        await this.save();
+      } catch (e) {
+        this.data = prev; // memory must not run ahead of disk
+        throw e;
+      }
+      this.applyEinkClass();
+      this.applyUiScale();
+      this.refreshMainView();
+    }
+    return result;
   }
 
   // #46: everything onload() did to turn raw data.json into a usable
