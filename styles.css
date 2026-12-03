@@ -2999,10 +2999,14 @@ body.is-mobile .hc-cal-nav-title {
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border-hover);
   border-radius: 8px;
-  padding: 6px 0;
+  padding: 0 0 6px;
   min-width: 220px;
   max-width: 260px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  /* max-height is set inline in JS to the space below `top`; the fallback
+     keeps long days reachable if that is ever missing. */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 
 .hc-cal-popover-date {
@@ -3011,9 +3015,13 @@ body.is-mobile .hc-cal-nav-title {
   color: var(--text-faint);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 4px 14px 8px;
+  padding: 10px 14px 8px;
   border-bottom: 1px solid var(--background-modifier-border);
   margin-bottom: 2px;
+  /* Keep the date visible while the items scroll. */
+  position: sticky;
+  top: 0;
+  background: var(--background-primary);
 }
 
 .hc-cal-popover-item {
