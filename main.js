@@ -12976,6 +12976,7 @@ class HoldCourseView extends ItemView {
     const top = Math.max(8, Math.min(rect.top, window.innerHeight - 320));
     pop.style.left = `${left}px`;
     pop.style.top  = `${top}px`;
+    pop.style.maxHeight = `${window.innerHeight - top - 8}px`;
 
     pop.createDiv({ cls: 'hc-cal-popover-date', text: formatDateLong(dateISO) });
 
