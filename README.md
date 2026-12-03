@@ -1027,6 +1027,15 @@ The snapshot stays in the plugin folder, which Obsidian keeps out of sight. For 
 
 Two things are kept on each device instead of in `data.json`: which [reminders](#reminders) that device has shown, and which [heavy weeks](#heavy-weeks) you've clicked **Got it** on. They don't sync and aren't in backups.
 
+## Experimental API
+
+**Experimental: may change or be removed in any release.** For companion plugins that sync into Hold Course, `app.plugins.plugins['hold-course'].api.experimental` has:
+
+- `version`: a number that goes up when `update()` changes in a way that breaks callers. Check it before relying on the rest.
+- `update(mutate)`: `mutate` gets a copy of the data and edits it in place. It must be synchronous. Hold Course swaps the copy in, saves once, and repaints once, and only if something changed. Returns what `mutate` returned.
+
+Hold Course checks only that `semesters` is still a list. What a caller changes is the caller's own responsibility.
+
 ---
 
 *Hold Course is a community plugin for Obsidian. Feedback and bug reports are welcome via the GitHub repository. Thanks to [@fastermadman](https://github.com/fastermadman) for testing on e-ink devices, reporting, and working on some of the issues that shaped mobile support.*
