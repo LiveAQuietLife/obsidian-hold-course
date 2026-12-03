@@ -5035,6 +5035,7 @@ const HEAVY_FLOOR = 5;
 const HEAVY_FIXED_DEFAULT = 6;
 const HEAVY_EXAM_DEFAULT = 2;
 const HEAVY_DISMISS_KEY = 'hold-course-heavy-dismissed';
+const EINK_KEY = 'hold-course-eink';
 
 function heavyWeekOn(settings) { return settings.heavyWeek !== false; }
 function heavyExamPoints(settings) {
@@ -5533,8 +5534,25 @@ class HoldCoursePlugin extends Plugin {
     document.body.style.removeProperty('--hc-navbar-h');
   }
 
+  // Per device, in Obsidian's local storage for this vault, so a synced
+  // data.json never carries it from a phone to an e-ink tablet or back.
+  // null = never set on this device.
+  _einkStored() {
+    if (this._einkMem === undefined) {
+      let saved = null;
+      try { saved = this.app.loadLocalStorage ? this.app.loadLocalStorage(EINK_KEY) : null; } catch (e) { saved = null; }
+      this._einkMem = typeof saved === 'boolean' ? saved : null;
+    }
+    return this._einkMem;
+  }
+  isEinkMode() { return this._einkStored() === true; }
+  setEinkMode(on) {
+    this._einkMem = !!on;
+    try { if (this.app.saveLocalStorage) this.app.saveLocalStorage(EINK_KEY, this._einkMem); } catch (e) { /* kept in memory */ }
+  }
+
   applyEinkClass() {
-    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', this.isEinkMode());
   }
 
   // 1.17.1: Obsidian 1.16.0's native interface on phones draws Settings and
@@ -5617,7 +5635,7 @@ class HoldCoursePlugin extends Plugin {
   // and a backup restore (1.16.0), so restored data gets the same treatment.
   // Returns true if anything changed.
   _normalizeData() {
-    this.data.settings = this.data.settings || { einkMode: false };
+    this.data.settings = this.data.settings || {};
     // #13: additive — existing users' settings object already exists, so the
     // `||` above never runs for them. uiScale needs its own explicit check,
     // same principle as the migration functions below: only ever write keys
@@ -5625,6 +5643,13 @@ class HoldCoursePlugin extends Plugin {
     if (this.data.settings.uiScale === undefined) this.data.settings.uiScale = 100;
     // Additive migrations: only ever write keys that were absent.
     let changed = this._migrateSemesters();
+    // 1.18.0: einkMode moved out of data.json to this device's local storage.
+    // The first device to load keeps its old value; the key is then dropped.
+    if ('einkMode' in this.data.settings) {
+      if (this._einkStored() === null) this.setEinkMode(this.data.settings.einkMode === true);
+      delete this.data.settings.einkMode;
+      changed = true;
+    }
     if (this._migrateDataVersion()) changed = true;
     const renames = this._migrateTypeClashes();
     if (renames.length) {
@@ -7952,13 +7977,12 @@ class HoldCourseSettingTab extends PluginSettingTab {
       .setName('Grayscale display mode')
       .setDesc('Increases text contrast and size for e-ink displays (e.g. Boox tablets) or a phone/tablet set to grayscale — both wash out low-contrast text the same way.')
       .addToggle((toggle) => toggle
-        .setValue(this.plugin.data.settings.einkMode)
+        .setValue(this.plugin.isEinkMode())
         .onChange(async (value) => {
-          this.plugin.data.settings.einkMode = value;
+          this.plugin.setEinkMode(value);
           this.plugin.applyEinkClass();
-          await this.plugin.save();
-          // #68: colors set inline are picked at render time; repaint the
-          // main view (save() already repaints Today).
+          // #68: colors set inline are picked at render time; repaint both views.
+          this.plugin.refreshTodayView();
           this.plugin.refreshMainView();
         }));
 
