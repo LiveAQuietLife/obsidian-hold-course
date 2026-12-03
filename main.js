@@ -5357,8 +5357,15 @@ class HoldCoursePlugin extends Plugin {
     if (result instanceof Promise) throw new Error('Hold Course API: update() takes a synchronous function');
     if (!draft || !Array.isArray(draft.semesters)) throw new Error('Hold Course API: update() left no semesters list');
     if (JSON.stringify(draft) !== JSON.stringify(this.data)) {
+      const prev = this.data;
       this.data = draft;
-      await this.save();
+      this._normalizeData();
+      try {
+        await this.save();
+      } catch (e) {
+        this.data = prev; // memory must not run ahead of disk
+        throw e;
+      }
       this.applyEinkClass();
       this.applyUiScale();
       this.refreshMainView();

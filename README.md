@@ -1032,9 +1032,9 @@ Two things are kept on each device instead of in `data.json`: which [reminders](
 **Experimental: may change or be removed in any release.** For companion plugins that sync into Hold Course, `app.plugins.plugins['hold-course'].api.experimental` has:
 
 - `version`: a number that goes up when `update()` changes in a way that breaks callers. Check it before relying on the rest.
-- `update(mutate)`: `mutate` gets a copy of the data and edits it in place. It must be synchronous. Hold Course swaps the copy in, saves once, and repaints once, and only if something changed. Returns what `mutate` returned.
+- `await update(mutate)`: `mutate` gets a copy of the data and edits it in place. It must be synchronous. Hold Course swaps the copy in, saves once, and repaints once, and only if something changed. Resolves to what `mutate` returned. If saving fails, the change is rolled back and `update()` throws.
 
-Hold Course checks only that `semesters` is still a list. What a caller changes is the caller's own responsibility.
+Hold Course checks that `semesters` is still a list and fills in missing defaults afterwards. What a caller changes is the caller's own responsibility.
 
 ---
 
