@@ -8313,6 +8313,13 @@ class HoldCourseView extends ItemView {
     this.coursesTab = 'Classes';   // #75: the same tabs on Courses
     this.previousScreen = null;
     this.assignmentOrigin = null; // #56
+    // #144: prev/next follow the list the detail screen was opened from.
+    // _shownSeq = what the screen on display lists, in display order (set by
+    // the list renderers, cleared on every render). listSeq = the sequence
+    // the current detail screen steps through, adopted in navigate().
+    this.listSeq = null;
+    this._shownSeq = null;
+    this._keepSeq = null;
     this.globalAssignFilterClassId = null;
     this.globalAssignFilterType = null;
     this.classAssignFilterType = null;
@@ -8376,11 +8383,22 @@ class HoldCourseView extends ItemView {
     this.screen = 'dashboard';
     this.currentClassId = this.currentLectureId = this.currentAssignmentId = null;
     this.currentExamId = this.currentResourceId = this.currentGroupId = null;
-    this.viewedSemesterId = this.previousScreen = this.groupOrigin = this.assignmentOrigin = null;
+    this.viewedSemesterId = this.previousScreen = this.groupOrigin = this.assignmentOrigin = this.listSeq = null;
     this.globalAssignFilterClassId = this.libraryFilterClassId = this.calFilterClassId = null;
   }
 
   navigate(screen, classId = null, lectureId = null, assignmentId = null, examId = null, resourceId = null, semesterId = null, tab = null, groupId = null) {
+    // #144: stepping with prev/next keeps the sequence; opening a row adopts
+    // the list on display if it holds this kind of item; anything else
+    // (calendar, Today, back buttons, links) starts without one.
+    if (this._keepSeq) {
+      this.listSeq = this._keepSeq;
+    } else if (this._shownSeq && this._shownSeq.kind === screen) {
+      this.listSeq = this._shownSeq;
+    } else {
+      this.listSeq = null;
+    }
+    this._keepSeq = null;
     // Which semester the detail screens resolve against. Deliberately gated on
     // classId alone, NOT on screen === 'class': the calendar and the Today
     // sidebar navigate straight to 'lecture'/'assignment' without ever passing
@@ -8428,6 +8446,30 @@ class HoldCourseView extends ItemView {
     this.currentResourceId = resourceId;
     this.currentGroupId = groupId;
     this.render();
+  }
+
+  // #144: the list on display, for rows opened from it. items are
+  // { classId, lectureId, id } in display order.
+  _showSeq(kind, items) {
+    this._shownSeq = { kind, items };
+  }
+
+  // Neighbours of the current item in the list it was opened from, or null
+  // (caller falls back to the old class-wide order).
+  _seqNeighbours(kind, id) {
+    const seq = this.listSeq;
+    if (!seq || seq.kind !== kind) return null;
+    const index = seq.items.findIndex(it => it.id === id);
+    if (index === -1) return null;
+    return { seq, index, total: seq.items.length, prev: seq.items[index - 1] || null, next: seq.items[index + 1] || null };
+  }
+
+  // prev/next click: same sequence, different item.
+  _stepInSeq(seq, screen, item) {
+    this._keepSeq = seq;
+    if (screen === 'lecture') this.navigate('lecture', item.classId, item.id);
+    else if (screen === 'exam') this.navigate('exam', item.classId, null, null, item.id);
+    else this.navigate('assignment', item.classId, item.lectureId || null, item.id);
   }
 
   // #75: groups live outside semesters, so the group page passes no class and
@@ -8559,6 +8601,7 @@ class HoldCourseView extends ItemView {
     this._closeCalPopover();
     if (this._filterDropdown) this._filterDropdown.close();
 
+    this._shownSeq = null;
     this.contentEl.empty();
     // #40: contentEl (view-content) can carry leftover scrollTop from
     // whatever was scrolled previously — it has no intentional scroll state
@@ -9891,6 +9934,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All lectures marked done.' });
     } else {
+      this._showSeq('lecture', displayed.map(l => ({ classId: cls.id, id: l.id })));
       for (const lec of displayed) {
         const chronNum = sorted.indexOf(lec) + 1;
         this._renderLectureRow(list, lec, chronNum, color, sem, cls);
@@ -10021,21 +10065,23 @@ class HoldCourseView extends ItemView {
     backBtn.addEventListener('click', () => this.navigate('class', cls.id));
 
     const navEl = topbar.createDiv('hc-detail-nav');
-    const idx = sorted.indexOf(lec);
-    const prevLec = sorted[idx - 1] || null;
-    const nextLec = sorted[idx + 1] || null;
+    const lecNb = this._seqNeighbours('lecture', lec.id);
+    const idx = lecNb ? lecNb.index : sorted.indexOf(lec);
+    const lecTotal = lecNb ? lecNb.total : sorted.length;
+    const prevLec = lecNb ? lecNb.prev : (sorted[idx - 1] || null);
+    const nextLec = lecNb ? lecNb.next : (sorted[idx + 1] || null);
     const prevLecBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(prevLecBtn, 'chevron-left');
     prevLecBtn.disabled = !prevLec;
     prevLecBtn.addEventListener('click', () => {
-      if (prevLec) this.navigate('lecture', cls.id, prevLec.id);
+      if (prevLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', prevLec) : this.navigate('lecture', cls.id, prevLec.id);
     });
-    navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${idx + 1} / ${sorted.length}` });
+    navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${idx + 1} / ${lecTotal}` });
     const nextLecBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextLecBtn, 'chevron-right');
     nextLecBtn.disabled = !nextLec;
     nextLecBtn.addEventListener('click', () => {
-      if (nextLec) this.navigate('lecture', cls.id, nextLec.id);
+      if (nextLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', nextLec) : this.navigate('lecture', cls.id, nextLec.id);
     });
 
     // Lecture label
@@ -10114,6 +10160,10 @@ class HoldCourseView extends ItemView {
     // empty state rather than disappearing, so the structure is visible
     // even before anything's been added.
     const lecAssignments = lec.assignments || [];
+    this._showSeq('assignment', [
+      ...lecAssignments.filter(a => a.type === 'Reading'),
+      ...lecAssignments.filter(a => a.type !== 'Reading'),
+    ].map(a => ({ classId: cls.id, lectureId: lec.id, id: a.id })));
 
     content.createDiv({ cls: 'hc-lecture-section-label', text: 'Readings' });
     const readingList = content.createDiv('hc-lecture-assign-list');
@@ -10315,6 +10365,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: this.classAssignFilterType ? `No ${this.classAssignFilterType} assignments.` : 'All assignments done.' });
     } else {
+      this._showSeq('assignment', displayed.map(i => ({ classId: cls.id, id: i.assignment.id })));
       for (const { assignment, lectureLabel } of displayed) {
         this._renderAssignmentRow(list, assignment, lectureLabel, sem, cls);
       }
@@ -10485,6 +10536,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All readings done.' });
     } else {
+      this._showSeq('assignment', displayed.map(i => ({ classId: cls.id, id: i.assignment.id })));
       for (const { assignment, lectureLabel } of displayed) {
         this._renderReadingRow(list, assignment, lectureLabel, sem, cls);
       }
@@ -10637,9 +10689,11 @@ class HoldCourseView extends ItemView {
     const isReading = assignment.type === 'Reading';
     const assignSorted = getAssignmentsSorted(cls)
       .filter(item => (item.assignment.type === 'Reading') === isReading);
-    const assignIdx = assignSorted.findIndex(item => item.assignment.id === assignment.id);
-    const prevAssign = assignIdx > 0 ? assignSorted[assignIdx - 1] : null;
-    const nextAssign = assignIdx < assignSorted.length - 1 ? assignSorted[assignIdx + 1] : null;
+    const aNb = this._seqNeighbours('assignment', assignment.id);
+    const assignIdx = aNb ? aNb.index : assignSorted.findIndex(item => item.assignment.id === assignment.id);
+    const assignTotal = aNb ? aNb.total : assignSorted.length;
+    const prevAssign = aNb ? aNb.prev : (assignIdx > 0 ? assignSorted[assignIdx - 1] : null);
+    const nextAssign = aNb ? aNb.next : (assignIdx < assignSorted.length - 1 ? assignSorted[assignIdx + 1] : null);
 
     const topbar = content.createDiv('hc-detail-topbar');
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
@@ -10674,14 +10728,18 @@ class HoldCourseView extends ItemView {
     setIcon(prevAssignBtn, 'chevron-left');
     prevAssignBtn.disabled = !prevAssign;
     prevAssignBtn.addEventListener('click', () => {
-      if (prevAssign) this.navigate('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
+      if (!prevAssign) return;
+      if (aNb) this._stepInSeq(aNb.seq, 'assignment', prevAssign);
+      else this.navigate('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
     });
-    assignNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: assignIdx >= 0 ? `${assignIdx + 1} / ${assignSorted.length}` : '' });
+    assignNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: assignIdx >= 0 ? `${assignIdx + 1} / ${assignTotal}` : '' });
     const nextAssignBtn = assignNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextAssignBtn, 'chevron-right');
     nextAssignBtn.disabled = !nextAssign;
     nextAssignBtn.addEventListener('click', () => {
-      if (nextAssign) this.navigate('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
+      if (!nextAssign) return;
+      if (aNb) this._stepInSeq(aNb.seq, 'assignment', nextAssign);
+      else this.navigate('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
     });
 
     // Type pill + title
@@ -11191,6 +11249,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All exams done.' });
     } else {
+      this._showSeq('exam', displayed.map(e => ({ classId: cls.id, id: e.id })));
       for (const exam of displayed) {
         this._renderExamRow(list, exam, sem, cls);
       }
@@ -11268,9 +11327,11 @@ class HoldCourseView extends ItemView {
 
     // Top bar: back button + prev/next nav
     const examSorted = getExamsSorted(cls);
-    const examIdx = examSorted.findIndex(e => e.id === exam.id);
-    const prevExam = examIdx > 0 ? examSorted[examIdx - 1] : null;
-    const nextExam = examIdx < examSorted.length - 1 ? examSorted[examIdx + 1] : null;
+    const eNb = this._seqNeighbours('exam', exam.id);
+    const examIdx = eNb ? eNb.index : examSorted.findIndex(e => e.id === exam.id);
+    const examTotal = eNb ? eNb.total : examSorted.length;
+    const prevExam = eNb ? eNb.prev : (examIdx > 0 ? examSorted[examIdx - 1] : null);
+    const nextExam = eNb ? eNb.next : (examIdx < examSorted.length - 1 ? examSorted[examIdx + 1] : null);
 
     const topbar = content.createDiv('hc-detail-topbar');
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
@@ -11287,14 +11348,18 @@ class HoldCourseView extends ItemView {
     setIcon(prevExamBtn, 'chevron-left');
     prevExamBtn.disabled = !prevExam;
     prevExamBtn.addEventListener('click', () => {
-      if (prevExam) this.navigate('exam', cls.id, null, null, prevExam.id);
+      if (!prevExam) return;
+      if (eNb) this._stepInSeq(eNb.seq, 'exam', prevExam);
+      else this.navigate('exam', cls.id, null, null, prevExam.id);
     });
-    examNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: examIdx >= 0 ? `${examIdx + 1} / ${examSorted.length}` : '' });
+    examNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: examIdx >= 0 ? `${examIdx + 1} / ${examTotal}` : '' });
     const nextExamBtn = examNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextExamBtn, 'chevron-right');
     nextExamBtn.disabled = !nextExam;
     nextExamBtn.addEventListener('click', () => {
-      if (nextExam) this.navigate('exam', cls.id, null, null, nextExam.id);
+      if (!nextExam) return;
+      if (eNb) this._stepInSeq(eNb.seq, 'exam', nextExam);
+      else this.navigate('exam', cls.id, null, null, nextExam.id);
     });
 
     // Title
@@ -12015,6 +12080,7 @@ class HoldCourseView extends ItemView {
     const seams = sem.assignSortKey === 'code';
     let prevClassId = null;
 
+    this._showSeq('assignment', allAssigns.map(a => ({ classId: a.classId, lectureId: a.lectureId || null, id: a.id })));
     for (const a of allAssigns) {
       const cls = classes.find(c => c.id === a.classId);
       if (!cls) continue;
