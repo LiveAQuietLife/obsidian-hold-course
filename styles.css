@@ -198,6 +198,8 @@ body.is-phone .hc-breadcrumb:empty {
   /* #40: stops scroll chaining into view-content, which dragged
      .hc-root out of position.  */
   overscroll-behavior-y: contain;
+  /* #146: lets @container queries measure the pane, not the window. */
+  container-type: inline-size;
 }
 
 /* --- Dashboard header ------------------------------------------------------ */
