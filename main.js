@@ -15411,8 +15411,9 @@ class DeleteLectureModal extends Modal {
 // checkbox, in date order. Assign dates gives the checked ones new dates from
 // a first day and meeting days (as Bulk add does), previewed in the list;
 // Delete removes them after one confirmation. Nothing changes until one of
-// the two is clicked; Cancel or closing discards. An online class has no
-// meeting pattern, so it only gets Delete (dates stay one at a time there).
+// the two is clicked; Cancel or closing discards. An online class gets both
+// too (user, 2026-12-06: YouTube courses are put on a schedule this way); it
+// has no meeting days saved, so none are picked to start with.
 class EditLecturesModal extends Modal {
   constructor(app, plugin, semesterId, classId, onDone) {
     super(app);
@@ -15423,8 +15424,7 @@ class EditLecturesModal extends Modal {
     this.checked = new Set();
     this.startDate = '';
     const cls = plugin.findClass(semesterId, classId);
-    this.online = isClassOnline(cls);
-    this.meetingDays = this.online ? [] : [...((cls && cls.meetingDays) || [])];
+    this.meetingDays = isClassOnline(cls) ? [] : [...((cls && cls.meetingDays) || [])];
   }
 
   _cls() { return this.plugin.findClass(this.semesterId, this.classId); }
@@ -15436,7 +15436,7 @@ class EditLecturesModal extends Modal {
   }
 
   _plan() {
-    return this.online ? null : planLectureDates(this._checkedIds(), this.startDate, this.meetingDays);
+    return planLectureDates(this._checkedIds(), this.startDate, this.meetingDays);
   }
 
   onOpen() {
@@ -15450,9 +15450,7 @@ class EditLecturesModal extends Modal {
     if (!cls) { this.close(); return; }
     contentEl.createDiv({
       cls: 'hc-bulk-hint',
-      text: this.online
-        ? 'Check the lectures to delete.'
-        : 'Check the lectures to change, then assign them dates or delete them.',
+      text: 'Check the lectures to change, then assign them dates or delete them.',
     });
 
     const selRow = contentEl.createDiv('hc-edit-lectures-select');
@@ -15474,7 +15472,7 @@ class EditLecturesModal extends Modal {
 
     this.listEl = contentEl.createDiv('hc-bulk-preview hc-edit-lectures-list');
 
-    if (!this.online) {
+    {
       new Setting(contentEl)
         .setName('Assign dates')
         .setDesc('Pick the first day. The checked lectures get dates in list order, one per meeting day below. Lectures that already have a date are re-dated.')
@@ -15504,7 +15502,7 @@ class EditLecturesModal extends Modal {
     this.deleteBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--danger hc-edit-lectures-delete', text: 'Delete…' });
     this.deleteBtn.addEventListener('click', () => this._confirmDelete());
     footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' }).addEventListener('click', () => this.close());
-    if (!this.online) {
+    {
       this.datesBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Assign dates' });
       this.datesBtn.addEventListener('click', () => this._assignDates());
     }
@@ -15548,7 +15546,7 @@ class EditLecturesModal extends Modal {
 
     let text = `${n} of ${lectures.length} checked`;
     if (n && plan) text += ` — new dates ${formatDateWithDay(plan.get(ids[0]))} to ${formatDateWithDay(plan.get(ids[n - 1]))}`;
-    else if (n && !this.online) text += ' — pick a first day and meeting days to assign dates';
+    else if (n) text += ' — pick a first day and meeting days to assign dates';
     this.summaryEl.setText(text);
 
     this.deleteBtn.disabled = n === 0;
