@@ -204,6 +204,8 @@ body.is-phone .hc-breadcrumb:empty {
   /* #40: stops scroll chaining into view-content, which dragged
      .hc-root out of position.  */
   overscroll-behavior-y: contain;
+  /* #146: lets @container queries measure the pane, not the window. */
+  container-type: inline-size;
 }
 
 /* --- Dashboard header ------------------------------------------------------ */
@@ -408,6 +410,13 @@ body.is-phone .hc-dash-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* One column when the pane (not the window) is narrow. */
+@container (max-width: 560px) {
+  .hc-class-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .hc-class-card {
