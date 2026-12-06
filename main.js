@@ -3320,6 +3320,18 @@ function parseBulkLectures(text, opts) {
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
 
+  // Lists copied from YouTube come double-spaced: a blank line after every
+  // lecture. When every lecture has a blank line before the next one (three
+  // lectures or more), one blank line is only spacing, so each gap loses one
+  // blank line: in such a paste, two blank lines mark a skipped meeting.
+  const isBlank = (l) => !l.trim();
+  let doubleSpaced = false;
+  if (lines.filter(l => !isBlank(l)).length >= 3 &&
+      lines.every((l, i) => i === 0 || isBlank(l) || isBlank(lines[i - 1]))) {
+    doubleSpaced = true;
+    lines = lines.filter((l, i) => !(isBlank(l) && !isBlank(lines[i - 1])));
+  }
+
   let cursor = null;
   if (patternActive) {
     const dayNums = meetingDays.map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
@@ -3351,7 +3363,7 @@ function parseBulkLectures(text, opts) {
     counts.lectures++;
     if (finalDate) counts.dated++; else counts.undated++;
   }
-  return { rows, counts, patternActive };
+  return { rows, counts, patternActive, doubleSpaced };
 }
 
 // Parses a bulk-assignment paste. Deliberately simpler than the lecture parser:
@@ -15308,7 +15320,7 @@ class BulkAddLecturesModal extends Modal {
 
   _refresh() {
     this.parsed = parseBulkLectures(this.text, { startDate: this.startDate, meetingDays: this.meetingDays });
-    const { rows, counts, patternActive } = this.parsed;
+    const { rows, counts, patternActive, doubleSpaced } = this.parsed;
 
     this.summaryEl.empty();
     this.previewEl.empty();
@@ -15328,6 +15340,9 @@ class BulkAddLecturesModal extends Modal {
     if (counts.skipped) detail.push(`${counts.skipped} skipped meeting${counts.skipped === 1 ? '' : 's'}`);
     if (detail.length) parts.push(detail.join(', '));
     this.summaryEl.setText(parts.join(' — '));
+    if (patternActive && doubleSpaced) {
+      this.summaryEl.createDiv({ cls: 'setting-item-description', text: 'This paste has a blank line after every lecture, so single blank lines are ignored. Leave two blank lines to skip a meeting.' });
+    }
 
     for (const row of rows) {
       const el = this.previewEl.createDiv('hc-bulk-row');
