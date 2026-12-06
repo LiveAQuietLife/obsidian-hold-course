@@ -3097,6 +3097,26 @@ function getClassNeighbours(sem, classId) {
   return { prev, next, index: ongoing.indexOf(classes[at]), total: ongoing.length };
 }
 
+// Arrange classes (2026-12-05): puts sem.classes in the order of `ids`. The
+// Overview draws cards in that order and everything else that lists classes
+// follows it, so no new field. Matched by id: a class missing from `ids`
+// (added meanwhile, e.g. by sync) keeps its place after the listed ones, and
+// an id with no class is ignored. Returns whether the order changed.
+function reorderClasses(sem, ids) {
+  if (!sem || !Array.isArray(sem.classes)) return false;
+  const byId = new Map(sem.classes.map(c => [c.id, c]));
+  const listed = [];
+  for (const id of ids || []) {
+    const c = byId.get(id);
+    if (c && !listed.includes(c)) listed.push(c);
+  }
+  const rest = sem.classes.filter(c => !listed.includes(c));
+  const next = listed.concat(rest);
+  if (next.every((c, i) => c === sem.classes[i])) return false;
+  sem.classes = next;
+  return true;
+}
+
 // `activeOnly` skips completed/dropped classes (#55). Each row also carries
 // `classInactive`, so a caller that keeps them can still tell them apart.
 function getAllAssignments(semester, activeOnly = false) {
@@ -9512,6 +9532,14 @@ class HoldCourseView extends ItemView {
           this.render();
         }).open();
       }));
+      // 2026-12-05: the card order, for the whole semester. Hidden with
+      // fewer than two classes (nothing to arrange).
+      const cardSem = (this.plugin.data.semesters || []).find(s => s.id === semesterId);
+      if (cardSem && (cardSem.classes || []).length >= 2) {
+        menu.addItem(item => item.setTitle('Arrange classes…').setIcon('arrow-up-down').onClick(() => {
+          new ArrangeClassesModal(this.app, this.plugin, semesterId, () => this.render()).open();
+        }));
+      }
       menu.addSeparator();
       menu.addItem(item => item.setTitle('Delete class').setIcon('trash-2').onClick(() => {
         new DeleteClassModal(this.app, this.plugin, semesterId, cls, () => {
@@ -14315,6 +14343,98 @@ class MoveClassModal extends Modal {
         new Notice(`"${classLabel(this.cls)}" moved to ${target ? target.name : 'the selected semester'}.`);
       }
       this.close();
+    });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+// Arrange classes (2026-12-05, user): the semester's classes in a vertical
+// list with up/down buttons, so the wording fits a one- or two-column grid
+// and a long move is one dialog, not one menu per step. Works the same on a
+// phone (no dragging). Nothing changes until Done; closing any other way
+// discards the draft. Finished classes are listed too (they are cards on the
+// Overview), dimmed like their cards.
+class ArrangeClassesModal extends Modal {
+  constructor(app, plugin, semesterId, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.semesterId = semesterId;
+    this.onDone = onDone;
+    this.order = null;   // class ids, the draft
+    this.movedId = null; // last row moved, marked so the eye can follow it
+  }
+
+  _sem() {
+    return (this.plugin.data.semesters || []).find(s => s.id === this.semesterId) || null;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass('hc-modal');
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: 'Arrange classes' });
+    const sem = this._sem();
+    if (!sem) { this.close(); return; }
+    this.order = (sem.classes || []).map(c => c.id);
+    contentEl.createEl('p', {
+      cls: 'hc-modal-body',
+      text: `The order of the class cards for ${sem.name}. The Calendar, the filters, and the class arrows follow it too.`,
+    });
+    this.listEl = contentEl.createDiv('hc-arrange-list');
+    this._drawList();
+
+    const footer = contentEl.createDiv('hc-modal-footer');
+    const cancelBtn = footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' });
+    cancelBtn.addEventListener('click', () => this.close());
+    const doneBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Done' });
+    doneBtn.addEventListener('click', () => {
+      const s = this._sem();
+      if (s && reorderClasses(s, this.order)) {
+        this.plugin.save();
+        this.onDone();
+      }
+      this.close();
+    });
+  }
+
+  _move(index, delta) {
+    const to = index + delta;
+    if (to < 0 || to >= this.order.length) return;
+    const [id] = this.order.splice(index, 1);
+    this.order.splice(to, 0, id);
+    this.movedId = id;
+    this._drawList();
+  }
+
+  _drawList() {
+    const sem = this._sem();
+    const byId = new Map(((sem && sem.classes) || []).map(c => [c.id, c]));
+    const dim = this.plugin.data.settings.dimFinished !== false;
+    this.listEl.empty();
+    const ids = this.order.filter(id => byId.has(id));
+    ids.forEach((id, i) => {
+      const cls = byId.get(id);
+      const row = this.listEl.createDiv('hc-arrange-row');
+      if (isClassInactive(cls) && dim) row.addClass('hc-arrange-row--finished');
+      if (id === this.movedId) row.addClass('hc-arrange-row--moved');
+      row.createDiv('hc-arrange-bar').style.background = getColor(cls.colorIndex).accent;
+      const text = row.createDiv('hc-arrange-text');
+      const code = String(cls.code || '').trim();
+      if (code) text.createSpan({ cls: 'hc-arrange-code', text: code });
+      text.createSpan({ cls: 'hc-arrange-name', text: String(cls.name || '').trim() || classLabel(cls) });
+      if (isClassInactive(cls)) text.createSpan({ cls: 'hc-class-status-tag', text: classStatusLabel(cls.status).toUpperCase() });
+      const at = this.order.indexOf(id);
+      const up = row.createEl('button', { cls: 'hc-detail-nav-btn hc-arrange-btn' });
+      setIcon(up, 'chevron-up');
+      up.setAttribute('aria-label', `Move ${classLabel(cls)} up`);
+      up.disabled = i === 0;
+      up.addEventListener('click', () => this._move(at, -1));
+      const down = row.createEl('button', { cls: 'hc-detail-nav-btn hc-arrange-btn' });
+      setIcon(down, 'chevron-down');
+      down.setAttribute('aria-label', `Move ${classLabel(cls)} down`);
+      down.disabled = i === ids.length - 1;
+      down.addEventListener('click', () => this._move(at, 1));
     });
   }
 

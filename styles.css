@@ -1482,6 +1482,68 @@ body.is-mobile .hc-lecture-right {
   margin-bottom: 4px;
 }
 
+/* Arrange classes dialog (2026-12-05): one row per class, up/down at the right. */
+.hc-arrange-list {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  margin: 8px 0 4px;
+}
+
+.hc-arrange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.hc-arrange-row:last-child {
+  border-bottom: none;
+}
+
+/* The row just moved, so the eye can follow it. */
+.hc-arrange-row--moved {
+  background: var(--background-secondary);
+}
+
+/* Same fade as a finished card on the Overview (Settings → Display). */
+.hc-arrange-row--finished .hc-arrange-text,
+.hc-arrange-row--finished .hc-arrange-bar {
+  opacity: 0.55;
+}
+
+.hc-arrange-bar {
+  width: 3px;
+  align-self: stretch;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.hc-arrange-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.hc-arrange-code {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.hc-arrange-name {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Bigger tap targets on a phone. */
+body.is-phone .hc-arrange-btn {
+  padding: 8px 10px;
+}
+
 .hc-lecture-back-btn {
   margin-bottom: 0;
 }
