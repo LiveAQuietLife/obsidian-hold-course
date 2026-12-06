@@ -3042,6 +3042,47 @@ function getReadingPaceRank(assignment) {
   return s.perDay;
 }
 
+// Reading time for a lecture's readings (Discussion #20 follow-up,
+// 2026-12-06): the lecture page's "~1 h 5 min of reading · ~40 min left".
+// Counts readings with a linked Markdown note: one tracked by words uses its
+// logged progress; one with no pace setup counts whole until it's done.
+// Readings tracked in pages, and PDFs or other files, can't be timed and are
+// left out. null when nothing can be timed.
+function getLectureReadingTime(lec) {
+  let words = 0, wordsLeft = 0, timed = 0, pending = false;
+  for (const a of (lec.assignments || [])) {
+    if (a.type !== 'Reading' || !a.linkedNote) continue;
+    const rp = a.readingPace;
+    if (rp && rp.unit !== 'words') continue;
+    const m = HC.measure ? HC.measure.peek(a.linkedNote) : { status: 'missing' };
+    if (m.status === 'pending') { pending = true; continue; }
+    if (m.status !== 'ok' || !m.words) continue;
+    timed++;
+    words += m.words;
+    if (isDoneLike(a.status)) continue;
+    const read = rp ? resolveWordsRead(rp, m).read : 0;
+    wordsLeft += Math.max(0, m.words - read);
+  }
+  if (!timed) return pending ? { pending: true, timed: 0 } : null;
+  const wpm = getWordsPerMinute();
+  return { total: Math.ceil(words / wpm), left: Math.ceil(wordsLeft / wpm), timed, pending, wpm };
+}
+
+// The line itself: { text, tooltip } or null.
+function getLectureReadingTimeLine(lec) {
+  const r = getLectureReadingTime(lec);
+  if (!r) return null;
+  if (!r.timed) return { text: 'Counting words…', tooltip: null };
+  const total = `~${formatMinutes(r.total)} of reading`;
+  const text = r.left >= r.total ? total
+    : r.left === 0 ? `${total} · all read`
+    : `${total} · ~${formatMinutes(r.left)} left`;
+  return {
+    text,
+    tooltip: `From ${r.timed} reading${r.timed === 1 ? '' : 's'} with a linked note, at ${r.wpm} words a minute. Readings tracked in pages, or linked to a PDF, aren't counted.`,
+  };
+}
+
 // ─── Writing goal (#20) ─────────────────────────────────────────────────────
 // The reverse of reading pace: a target word count, measured against the
 // linked draft note by the same F6 service. Nothing to log — what's written
@@ -3382,6 +3423,32 @@ function parseBulkAssignments(text) {
   return { rows, counts: { assignments: rows.length } };
 }
 
+// Edit lectures (2026-12-06, user): new dates for the checked lectures, in
+// the order given, one per meeting day from the first day on, as Bulk add
+// dates a paste. Lectures that had a date are re-dated (user). Returns a Map
+// id → ISO date, or null until a first day and a meeting day are picked.
+function planLectureDates(ids, startDate, meetingDays) {
+  if (!startDate || !ids || !ids.length) return null;
+  const dayNums = (meetingDays || []).map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
+  if (!dayNums.length) return null;
+  const cur = new Date(startDate + 'T12:00:00');
+  if (Number.isNaN(cur.getTime())) return null;
+  const out = new Map();
+  for (const id of ids) {
+    while (!dayNums.includes(cur.getDay())) cur.setDate(cur.getDate() + 1);
+    out.set(id, makeISO(cur.getFullYear(), cur.getMonth() + 1, cur.getDate()));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
+}
+
+// How many assignments and readings go with these lectures (for the delete
+// confirmation).
+function countLectureItems(cls, ids) {
+  const set = new Set(ids);
+  return (cls.lectures || []).filter(l => set.has(l.id)).reduce((n, l) => n + (l.assignments || []).length, 0);
+}
+
 function getAssignmentsSorted(cls) {
   const items = [];
   for (const a of (cls.assignments || [])) {
@@ -3468,13 +3535,32 @@ function formatDateLong(isoDate) {
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-// Stored as 24h "HH:MM"; displayed per locale. Anchored to an arbitrary date —
-// only the time-of-day portion is used.
+// 12h / 24h (Discussion #20, 2026-12-06): settings.timeFormat is '12h' or
+// '24h'; absent means Auto, which follows the system's region settings as
+// before. Storage stays 24h "HH:MM" whatever is chosen.
+function timeFormatSetting() {
+  const f = HC.plugin && HC.plugin.data && HC.plugin.data.settings && HC.plugin.data.settings.timeFormat;
+  return f === '12h' || f === '24h' ? f : 'auto';
+}
+
+// Whether times are shown and picked on a 24-hour clock. Auto asks the
+// system how it writes 1 PM.
+function uses24hClock() {
+  const f = timeFormatSetting();
+  if (f !== 'auto') return f === '24h';
+  return /13/.test(new Date(2000, 0, 1, 13, 0).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+}
+
+// Stored as 24h "HH:MM"; displayed per the Time format setting (Auto: per
+// locale). Anchored to an arbitrary date — only the time-of-day portion is used.
 function formatTimeShort(hhmm) {
   if (!hhmm) return '';
   const [h, m] = hhmm.split(':').map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return '';
   const d = new Date(2000, 0, 1, h, m);
+  const f = timeFormatSetting();
+  if (f === '24h') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  if (f === '12h') return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
@@ -3557,6 +3643,7 @@ function renderTimePicker(contentEl, labelText, initialValue, onChange) {
 // The picker itself, in parentEl (1.16.0: split out so a per-day row can hold
 // two). labelText names the hour menu for screen readers.
 function buildTimePicker(parentEl, labelText, initialValue, onChange) {
+  if (uses24hClock()) return buildTimePicker24(parentEl, labelText, initialValue, onChange);
   const wrap = parentEl.createDiv('hc-time-picker');
 
   const parsed = parse24hTo12h(initialValue);
@@ -3614,6 +3701,53 @@ function buildTimePicker(parentEl, labelText, initialValue, onChange) {
   minSel.addEventListener('change', () => { minute = Number(minSel.value); emit(); });
   amBtn.addEventListener('click', () => { if (!isSet) return; period = 'AM'; applyPeriodStyle(); emit(); });
   pmBtn.addEventListener('click', () => { if (!isSet) return; period = 'PM'; applyPeriodStyle(); emit(); });
+}
+
+// The 24-hour picker (2026-12-06): hours 00–23, no AM/PM. Same rules as the
+// 12-hour one (#54): "—" is empty and disables the minutes; picking an hour
+// emits at once. A saved time off the 5-minute steps keeps its minute.
+function buildTimePicker24(parentEl, labelText, initialValue, onChange) {
+  const wrap = parentEl.createDiv('hc-time-picker');
+  const m0 = /^(\d{1,2}):(\d{2})$/.exec(initialValue || '');
+  let isSet = !!m0 && +m0[1] < 24 && +m0[2] < 60;
+  let hour = isSet ? +m0[1] : null;
+  let minute = isSet ? +m0[2] : 0;
+
+  const hourSel = wrap.createEl('select', { cls: 'hc-time-select' });
+  hourSel.setAttr('aria-label', `${labelText} hour`);
+  const blank = hourSel.createEl('option', { text: '—', value: '' });
+  if (!isSet) blank.selected = true;
+  for (let h = 0; h < 24; h++) {
+    const opt = hourSel.createEl('option', { text: String(h).padStart(2, '0'), value: String(h) });
+    if (h === hour) opt.selected = true;
+  }
+
+  wrap.createSpan({ cls: 'hc-time-colon', text: ':' });
+
+  const minSel = wrap.createEl('select', { cls: 'hc-time-select' });
+  const mins = [];
+  for (let m = 0; m < 60; m += 5) mins.push(m);
+  if (!mins.includes(minute)) { mins.push(minute); mins.sort((a, b) => a - b); }
+  for (const m of mins) {
+    const opt = minSel.createEl('option', { text: String(m).padStart(2, '0'), value: String(m) });
+    if (m === minute) opt.selected = true;
+  }
+
+  const applyEnabled = () => {
+    minSel.disabled = !isSet;
+    wrap.toggleClass('hc-time-picker--empty', !isSet);
+  };
+  applyEnabled();
+
+  const emit = () => onChange(isSet ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` : '');
+
+  hourSel.addEventListener('change', () => {
+    if (hourSel.value === '') isSet = false;
+    else { isSet = true; hour = Number(hourSel.value); }
+    applyEnabled();
+    emit();
+  });
+  minSel.addEventListener('change', () => { minute = Number(minSel.value); emit(); });
 }
 
 // Month/week grid pills are narrow, so a lecture that picked up a merged
@@ -7756,6 +7890,23 @@ class HoldCourseSettingTab extends PluginSettingTab {
           this.plugin.refreshMainView();
         }));
 
+    // 2026-12-06 (Discussion #20): absent means Auto. Repaints both views,
+    // since times show on nearly every screen.
+    new Setting(containerEl)
+      .setName('Time format')
+      .setDesc('How times are shown and picked. Auto follows your system\'s region settings.')
+      .addDropdown(dd => dd
+        .addOption('auto', 'Auto')
+        .addOption('12h', '12-hour (2:30 PM)')
+        .addOption('24h', '24-hour (14:30)')
+        .setValue(timeFormatSetting())
+        .onChange(async v => {
+          if (v === 'auto') delete this.plugin.data.settings.timeFormat;
+          else this.plugin.data.settings.timeFormat = v;
+          await this.plugin.save();
+          this.plugin.refreshMainView();
+        }));
+
     new Setting(containerEl)
       .setName('Open Today when Obsidian starts')
       .setDesc('Opens Today in the right sidebar at startup. When off, open it from the ribbon icon or the command.')
@@ -9993,6 +10144,17 @@ class HoldCourseView extends ItemView {
 
     const rightControls = controlRow.createDiv('hc-lecture-controls-right');
 
+    // Edit lectures (2026-12-06, user): date or delete many at once.
+    if ((cls.lectures || []).length) {
+      const editAllBtn = rightControls.createEl('button', { cls: 'hc-btn' });
+      const editAllIcon = editAllBtn.createSpan({ cls: 'hc-btn-icon' });
+      setIcon(editAllIcon, 'list-checks');
+      editAllBtn.createSpan({ text: 'Edit lectures' });
+      editAllBtn.addEventListener('click', () => {
+        new EditLecturesModal(this.app, this.plugin, sem.id, cls.id, () => this.render()).open();
+      });
+    }
+
     const bulkBtn = rightControls.createEl('button', { cls: 'hc-btn' });
     const bulkIcon = bulkBtn.createSpan({ cls: 'hc-btn-icon' });
     setIcon(bulkIcon, 'list-plus');
@@ -10257,6 +10419,11 @@ class HoldCourseView extends ItemView {
     ].map(a => ({ classId: cls.id, lectureId: lec.id, id: a.id })));
 
     content.createDiv({ cls: 'hc-lecture-section-label', text: 'Readings' });
+    const readingTime = getLectureReadingTimeLine(lec);
+    if (readingTime) {
+      const rtEl = content.createDiv({ cls: 'hc-lecture-reading-time', text: readingTime.text });
+      if (readingTime.tooltip) rtEl.setAttribute('title', readingTime.tooltip);
+    }
     const readingList = content.createDiv('hc-lecture-assign-list');
     this._renderLectureAssignRows(
       readingList,
@@ -15240,6 +15407,216 @@ class DeleteLectureModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+// Edit lectures (2026-12-06, user): every lecture of the class with a
+// checkbox, in date order. Assign dates gives the checked ones new dates from
+// a first day and meeting days (as Bulk add does), previewed in the list;
+// Delete removes them after one confirmation. Nothing changes until one of
+// the two is clicked; Cancel or closing discards. An online class has no
+// meeting pattern, so it only gets Delete (dates stay one at a time there).
+class EditLecturesModal extends Modal {
+  constructor(app, plugin, semesterId, classId, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.semesterId = semesterId;
+    this.classId = classId;
+    this.onDone = onDone;
+    this.checked = new Set();
+    this.startDate = '';
+    const cls = plugin.findClass(semesterId, classId);
+    this.online = isClassOnline(cls);
+    this.meetingDays = this.online ? [] : [...((cls && cls.meetingDays) || [])];
+  }
+
+  _cls() { return this.plugin.findClass(this.semesterId, this.classId); }
+
+  // Checked lectures in list order.
+  _checkedIds() {
+    const cls = this._cls();
+    return cls ? getLecturesSorted(cls).map(l => l.id).filter(id => this.checked.has(id)) : [];
+  }
+
+  _plan() {
+    return this.online ? null : planLectureDates(this._checkedIds(), this.startDate, this.meetingDays);
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this._makeDraggable(this);
+    contentEl.addClass('hc-modal');
+    contentEl.addClass('hc-bulk-modal');
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: 'Edit lectures' });
+    const cls = this._cls();
+    if (!cls) { this.close(); return; }
+    contentEl.createDiv({
+      cls: 'hc-bulk-hint',
+      text: this.online
+        ? 'Check the lectures to delete.'
+        : 'Check the lectures to change, then assign them dates or delete them.',
+    });
+
+    const selRow = contentEl.createDiv('hc-edit-lectures-select');
+    const allLabel = selRow.createEl('label', { cls: 'hc-edit-lectures-all' });
+    this.allBox = allLabel.createEl('input', { type: 'checkbox' });
+    allLabel.createSpan({ text: 'Select all' });
+    this.allBox.addEventListener('change', () => {
+      const c = this._cls();
+      this.checked = this.allBox.checked ? new Set((c.lectures || []).map(l => l.id)) : new Set();
+      this._refresh();
+    });
+    if ((cls.lectures || []).some(l => !l.date)) {
+      const undatedBtn = selRow.createEl('button', { cls: 'hc-btn hc-btn--sm', text: 'Select undated', type: 'button' });
+      undatedBtn.addEventListener('click', () => {
+        this.checked = new Set((this._cls().lectures || []).filter(l => !l.date).map(l => l.id));
+        this._refresh();
+      });
+    }
+
+    this.listEl = contentEl.createDiv('hc-bulk-preview hc-edit-lectures-list');
+
+    if (!this.online) {
+      new Setting(contentEl)
+        .setName('Assign dates')
+        .setDesc('Pick the first day. The checked lectures get dates in list order, one per meeting day below. Lectures that already have a date are re-dated.')
+        .addText(text => {
+          text.inputEl.type = 'date';
+          const onDate = (v) => { this.startDate = v; this._refresh(); };
+          text.inputEl.addEventListener('input', e => onDate(e.target.value));
+          text.inputEl.addEventListener('change', e => onDate(e.target.value));
+        });
+      const daysSetting = new Setting(contentEl).setName('Meeting days');
+      const picker = daysSetting.controlEl.createDiv('hc-days-picker');
+      for (const day of DAYS) {
+        const chip = picker.createEl('button', { cls: 'hc-day-toggle', text: day, type: 'button' });
+        if (this.meetingDays.includes(day)) chip.addClass('hc-day-toggle--active');
+        chip.addEventListener('click', () => {
+          const idx = this.meetingDays.indexOf(day);
+          if (idx === -1) { this.meetingDays.push(day); chip.addClass('hc-day-toggle--active'); }
+          else { this.meetingDays.splice(idx, 1); chip.removeClass('hc-day-toggle--active'); }
+          this._refresh();
+        });
+      }
+    }
+
+    this.summaryEl = contentEl.createDiv('hc-bulk-summary');
+
+    const footer = contentEl.createDiv('hc-modal-footer');
+    this.deleteBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--danger hc-edit-lectures-delete', text: 'Delete…' });
+    this.deleteBtn.addEventListener('click', () => this._confirmDelete());
+    footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' }).addEventListener('click', () => this.close());
+    if (!this.online) {
+      this.datesBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Assign dates' });
+      this.datesBtn.addEventListener('click', () => this._assignDates());
+    }
+    this._refresh();
+  }
+
+  _refresh() {
+    const cls = this._cls();
+    if (!cls) return;
+    const lectures = getLecturesSorted(cls);
+    const plan = this._plan();
+    const ids = this._checkedIds();
+    const n = ids.length;
+
+    this.allBox.checked = n > 0 && n === lectures.length;
+    this.allBox.indeterminate = n > 0 && n < lectures.length;
+
+    this.listEl.empty();
+    lectures.forEach((lec, i) => {
+      const row = this.listEl.createEl('label', { cls: 'hc-bulk-row hc-edit-lectures-row' });
+      const box = row.createEl('input', { type: 'checkbox' });
+      box.checked = this.checked.has(lec.id);
+      box.addEventListener('change', () => {
+        if (box.checked) this.checked.add(lec.id); else this.checked.delete(lec.id);
+        this._refresh();
+      });
+      row.createSpan({ cls: 'hc-bulk-row-title', text: `${i + 1}. ${lec.title}` });
+      const next = plan && plan.get(lec.id);
+      const dateEl = row.createSpan({ cls: 'hc-bulk-row-date' });
+      if (next) {
+        dateEl.setText(formatDateWithDay(next));
+        dateEl.addClass('hc-edit-lectures-date--new');
+        dateEl.setAttribute('title', lec.date ? `Was ${formatDateWithDay(lec.date)}` : 'Had no date');
+      } else if (lec.date) {
+        dateEl.setText(formatDateWithDay(lec.date));
+      } else {
+        dateEl.setText('No date');
+        dateEl.addClass('hc-bulk-row-date--none');
+      }
+    });
+
+    let text = `${n} of ${lectures.length} checked`;
+    if (n && plan) text += ` — new dates ${formatDateWithDay(plan.get(ids[0]))} to ${formatDateWithDay(plan.get(ids[n - 1]))}`;
+    else if (n && !this.online) text += ' — pick a first day and meeting days to assign dates';
+    this.summaryEl.setText(text);
+
+    this.deleteBtn.disabled = n === 0;
+    this.deleteBtn.setText(n ? `Delete ${n}…` : 'Delete…');
+    if (this.datesBtn) this.datesBtn.disabled = !plan;
+  }
+
+  _assignDates() {
+    const plan = this._plan();
+    const cls = this._cls();
+    if (!plan || !cls) return;
+    for (const lec of cls.lectures) if (plan.has(lec.id)) lec.date = plan.get(lec.id);
+    this.plugin.save();
+    new Notice(`Dated ${plan.size} lecture${plan.size === 1 ? '' : 's'}.`);
+    this.onDone();
+    this.close();
+  }
+
+  _confirmDelete() {
+    const ids = this._checkedIds();
+    const cls = this._cls();
+    if (!ids.length || !cls) return;
+    new DeleteLecturesModal(this.app, ids.length, countLectureItems(cls, ids), () => {
+      const set = new Set(ids);
+      const c = this._cls();
+      if (c) c.lectures = c.lectures.filter(l => !set.has(l.id));
+      this.plugin.save();
+      new Notice(`Deleted ${ids.length} lecture${ids.length === 1 ? '' : 's'}.`);
+      this.onDone();
+      this.close();
+    }).open();
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+// The one confirmation before Edit lectures deletes.
+class DeleteLecturesModal extends Modal {
+  constructor(app, count, itemCount, onConfirm) {
+    super(app);
+    this.count = count;
+    this.itemCount = itemCount;
+    this.onConfirm = onConfirm;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass('hc-modal');
+    const n = this.count, k = this.itemCount;
+    const what = `${n} lecture${n === 1 ? '' : 's'}`;
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: `Delete ${what}?` });
+    const items = k ? ` The ${k} assignment${k === 1 ? '' : 's'} and reading${k === 1 ? '' : 's'} attached to ${n === 1 ? 'it' : 'them'} go too.` : '';
+    contentEl.createEl('p', {
+      cls: 'hc-modal-body',
+      text: `Delete ${what} from this class?${items} Notes in your vault are left alone. This can't be undone.`,
+    });
+    const footer = contentEl.createDiv('hc-modal-footer');
+    footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' }).addEventListener('click', () => this.close());
+    footer.createEl('button', { cls: 'hc-btn hc-btn--danger', text: `Delete ${what}` }).addEventListener('click', () => {
+      this.close();
+      this.onConfirm();
+    });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class BulkAddLecturesModal extends Modal {
   constructor(app, plugin, semesterId, classId, onSave) {
     super(app);
@@ -15341,7 +15718,7 @@ class BulkAddLecturesModal extends Modal {
     if (detail.length) parts.push(detail.join(', '));
     this.summaryEl.setText(parts.join(' — '));
     if (patternActive && doubleSpaced) {
-      this.summaryEl.createDiv({ cls: 'setting-item-description', text: 'This paste has a blank line after every lecture, so single blank lines are ignored. Leave two blank lines to skip a meeting.' });
+      this.summaryEl.createDiv({ cls: 'hc-bulk-summary-note', text: 'This paste has a blank line after every lecture, so single blank lines are ignored. Leave two blank lines to skip a meeting.' });
     }
 
     for (const row of rows) {
@@ -17733,7 +18110,7 @@ function _renderLinkedNoteField(container) {
 
 const DRAGGABLE_MODALS = [
   AddSemesterModal, EditSemesterModal, AddClassModal, EditClassModal,
-  AddLectureModal, EditLectureModal, BulkAddLecturesModal,
+  AddLectureModal, EditLectureModal, BulkAddLecturesModal, EditLecturesModal,
   AddAssignmentModal, BulkAddAssignmentsModal, EditAssignmentModal,
   ReadingPaceSetupModal, ReadingPaceLogModal, WritingGoalModal,
   AddExamModal, EditExamModal, GroupModal, GroupMeetingModal, RecurringAssignmentModal,

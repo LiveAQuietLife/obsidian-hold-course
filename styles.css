@@ -1652,6 +1652,14 @@ body.is-phone .hc-arrange-btn {
   margin-top: 24px;
 }
 
+/* "~1 h 5 min of reading · ~40 min left" under the lecture page's Readings
+   label (2026-12-06). */
+.hc-lecture-reading-time {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: -4px 0 8px;
+}
+
 .hc-lecture-notes {
   width: 100%;
   min-height: 140px;
@@ -3547,6 +3555,15 @@ body.is-mobile .hc-bulk-textarea {
   color: var(--text-normal);
 }
 
+/* A hint under the bulk summary (a double-spaced lecture paste, 2026-12-06):
+   plain muted text, not the summary's bold. */
+.hc-bulk-summary-note {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-top: 2px;
+}
+
 /* Same mechanism as #45 (.hc-tab-row). overflow-y: auto drops the automatic
    min-height to zero, and on mobile .modal-content is a column flex container,
    so when the keyboard shrank the modal, flex-shrink crushed the preview to
@@ -4497,3 +4514,44 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
 .hc-vt-class, .hc-vt-same { max-width: 100%; flex: 0 1 auto; }
 .hc-vt-hint:empty { display: none; }
 .hc-vt-hint { color: var(--color-orange); }
+
+/* Edit lectures (2026-12-06): a "Select all" row above the list, a checkbox
+   on each row, and new dates marked in the accent colour until applied. */
+.hc-edit-lectures-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.hc-edit-lectures-all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.hc-edit-lectures-row {
+  cursor: pointer;
+}
+.hc-edit-lectures-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0 8px 0 0;
+}
+.hc-edit-lectures-list {
+  margin-bottom: 8px;
+}
+.hc-edit-lectures-date--new {
+  color: var(--text-accent);
+  font-weight: 600;
+}
+.hc-modal-footer .hc-edit-lectures-delete {
+  margin-right: auto;
+}
+.hc-edit-lectures-row {
+  align-items: center;
+}
+.hc-edit-lectures-row .hc-bulk-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
