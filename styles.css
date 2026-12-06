@@ -1475,6 +1475,13 @@ body.is-mobile .hc-lecture-right {
   margin-bottom: 20px;
 }
 
+/* Prev/next class (2026-12-05): arrows only, so they sit at the right, close
+   above the class header instead of a full detail-screen gap. */
+.hc-class-topbar {
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
 .hc-lecture-back-btn {
   margin-bottom: 0;
 }

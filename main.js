@@ -3080,6 +3080,23 @@ function isClassInactive(cls) {
   return !!cls && (cls.status === 'completed' || cls.status === 'dropped');
 }
 
+// Prev/next class arrows (2026-12-05): the semester's ongoing classes in
+// Overview order (sem.classes), skipping completed and dropped ones. A
+// finished class gets no arrows (user: arrows there looked out of place;
+// the breadcrumb leads back). null also when there is no other ongoing
+// class to go to, so the class page shows no arrows (Principle 5).
+function getClassNeighbours(sem, classId) {
+  const classes = (sem && sem.classes) || [];
+  const at = classes.findIndex(c => c.id === classId);
+  if (at === -1 || isClassInactive(classes[at])) return null;
+  let prev = null, next = null;
+  for (let i = at - 1; i >= 0; i--) if (!isClassInactive(classes[i])) { prev = classes[i]; break; }
+  for (let i = at + 1; i < classes.length; i++) if (!isClassInactive(classes[i])) { next = classes[i]; break; }
+  if (!prev && !next) return null;
+  const ongoing = classes.filter(c => !isClassInactive(c));
+  return { prev, next, index: ongoing.indexOf(classes[at]), total: ongoing.length };
+}
+
 // `activeOnly` skips completed/dropped classes (#55). Each row also carries
 // `classInactive`, so a caller that keeps them can still tell them apart.
 function getAllAssignments(semester, activeOnly = false) {
@@ -9665,6 +9682,30 @@ class HoldCourseView extends ItemView {
     if (!cls) { this.navigate('dashboard'); return; }
 
     const color = getColor(cls.colorIndex);
+
+    // Prev/next class (2026-12-05), top right like the other detail screens.
+    // Ongoing classes only; none on a completed or dropped class. Keeps the tab you're on and the semester you're viewing (a past one
+    // from Courses stays put); filters reset as on any class change. A tab
+    // the next class lacks (Grades) falls back to Lectures below.
+    const clsNb = getClassNeighbours(sem, cls.id);
+    if (clsNb) {
+      const topbar = content.createDiv('hc-detail-topbar hc-class-topbar');
+      const navEl = topbar.createDiv('hc-detail-nav');
+      const go = (to) => {
+        if (to) this.navigate('class', to.id, null, null, null, null, this.viewedSemesterId, this.currentTab);
+      };
+      const prevBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
+      setIcon(prevBtn, 'chevron-left');
+      prevBtn.setAttribute('aria-label', clsNb.prev ? `Previous class: ${classLabel(clsNb.prev)}` : 'Previous class');
+      prevBtn.disabled = !clsNb.prev;
+      prevBtn.addEventListener('click', () => go(clsNb.prev));
+      navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${clsNb.index + 1} / ${clsNb.total}` });
+      const nextBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
+      setIcon(nextBtn, 'chevron-right');
+      nextBtn.setAttribute('aria-label', clsNb.next ? `Next class: ${classLabel(clsNb.next)}` : 'Next class');
+      nextBtn.disabled = !clsNb.next;
+      nextBtn.addEventListener('click', () => go(clsNb.next));
+    }
 
     // Class header
     const header = content.createDiv('hc-class-header');
