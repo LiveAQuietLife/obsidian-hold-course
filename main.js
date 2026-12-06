@@ -180,6 +180,16 @@ function findResourceMatch(resources, title, author) {
   return possible;
 }
 
+// A list marker at the start of a pasted line: "1." "12)" "-" "*" "•" and the
+// like, as lists copied from YouTube, an LMS page or a document come. Used by
+// all three bulk adds, so the preview already shows clean titles. A number
+// needs "." or ")" and no digit right after, and three digits at most, so
+// "1 Corinthians", "3.2 Exercises" and "2001. A Space Odyssey" are kept whole.
+// "-" and "*" need a space after them, so "-ism" isn't touched.
+function stripListMarker(line) {
+  return line.replace(/^\s*(?:[-*]\s+|[•▪◦·‣]\s*|\d{1,3}[.)](?!\d)\s*)/, '');
+}
+
 // Bulk add paste → { rows: [{ title, author }] }. One resource per line.
 // Bullets and numbering are stripped. A tab splits title from author (two
 // spreadsheet columns); otherwise the LAST lowercase " by " does, so "How to
@@ -189,7 +199,7 @@ function parseBulkResources(text) {
   const rows = [];
   for (const raw of (text || '').split(/\r?\n/)) {
     let line = raw.replace(/ /g, ' ').trim();
-    line = line.replace(/^(?:[-*•▪◦·‣]|\d+[.)])\s*/, '').trim();
+    line = stripListMarker(line).trim();
     if (!line) continue;
     let title = line, author = '';
     if (line.includes('\t')) {
@@ -3330,7 +3340,7 @@ function parseBulkLectures(text, opts) {
       if (patternActive) { rows.push({ kind: 'skip', date: nextSlot() }); counts.skipped++; }
       continue;
     }
-    const { title, date } = splitBulkLine(raw, defaultYear);
+    const { title, date } = splitBulkLine(stripListMarker(raw), defaultYear);
     if (!title) continue;
     let finalDate = date;
     let source = date ? 'explicit' : 'none';
@@ -3348,12 +3358,12 @@ function parseBulkLectures(text, opts) {
 // there is no date syntax and no pattern engine — every non-blank line is one
 // whole title (commas, page ranges, and chapter lists stay intact), and blank
 // lines are ignored everywhere. Due date and type are supplied by the modal,
-// not the text.
+// not the text. A leading list marker ("1.", "-") is dropped.
 function parseBulkAssignments(text) {
   const lines = (text || '').split('\n');
   const rows = [];
   for (const raw of lines) {
-    const title = raw.trim();
+    const title = stripListMarker(raw.trim()).trim();
     if (!title) continue;
     rows.push({ title });
   }
