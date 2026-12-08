@@ -5613,8 +5613,26 @@ class HoldCoursePlugin extends Plugin {
   // One save and one repaint per call, and only when something changed.
   // The caller owns what it changes; nothing is checked except the shape.
   // Returns what `mutate` returned.
-  async _experimentalUpdate(mutate) {
-    if (typeof mutate !== 'function') throw new Error('Hold Course API: update() takes a function');
+  // Waits first while the user is editing (same test as the sync reload,
+  // _reloadBlocked): an open dialog or focused field holds objects from the
+  // old data, and its save would write into them after the swap and lose the
+  // edit silently. So the user's edit lands first, this change goes on top.
+  // Calls run one at a time. No timeout: it stays pending while a modal is open.
+  // (review of #24)
+  _experimentalUpdate(mutate) {
+    if (typeof mutate !== 'function') return Promise.reject(new Error('Hold Course API: update() takes a function'));
+    const run = async () => {
+      while (this._reloadBlocked() || this._reloading || this._saving > 0) {
+        await new Promise(r => window.setTimeout(r, 500));
+      }
+      return this._experimentalApply(mutate);
+    };
+    const p = (this._apiQueue || Promise.resolve()).then(run);
+    this._apiQueue = p.catch(() => {});
+    return p;
+  }
+
+  async _experimentalApply(mutate) {
     const draft = structuredClone(this.data);
     const result = mutate(draft);
     if (result instanceof Promise) throw new Error('Hold Course API: update() takes a synchronous function');
