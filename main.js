@@ -768,7 +768,7 @@ function backupNotePaths(data) {
   for (const sem of ((data && data.semesters) || [])) {
     for (const cls of (sem.classes || [])) {
       add(cls.syllabusNote);
-      for (const lec of (cls.lectures || [])) add(lec.vaultLink);
+      for (const lec of (cls.lectures || [])) lectureNotePaths(lec).forEach(add);
     }
     for (const r of (sem.resources || [])) add(r.vaultLink);
   }
@@ -1197,7 +1197,7 @@ function matchVaultTaskClass(task, classes, opts) {
     if (f && path.startsWith(f + '/')) return true;
     if (String(c.syllabusNote || '').trim() === path) return true;
     let linked = false;
-    for (const lec of (c.lectures || [])) if (String(lec.vaultLink || '').trim() === path) linked = true;
+    for (const lec of (c.lectures || [])) if (lectureNotePaths(lec).includes(path)) linked = true;
     forEachClassAssignment(c, a => { if (String(a.linkedNote || '').trim() === path) linked = true; });
     return linked;
   });
@@ -1743,7 +1743,8 @@ function syllabusMarkdown(cls, sem, opts) {
   };
   const lectureBlock = (e, day) => {
     L.push(`**${day ? day + ' — ' : ''}${lecLine(e)}**  `);
-    if (opts.noteTitles && noteLink(e.item.vaultLink)) L.push(`Notes: ${noteLink(e.item.vaultLink)}  `);
+    const links = opts.noteTitles ? lectureNotePaths(e.item).map(noteLink).filter(Boolean) : [];
+    if (links.length) L.push(`Notes: ${links.join(' · ')}  `);
     if (opts.keyConcepts) L.push(...textLines(e.item.notes, ''));
   };
   const itemLines = e => {
@@ -2028,6 +2029,16 @@ function fillNoteName(pattern, tokens, allowed = NOTE_TOKENS) {
 // A linked note that isn't in the vault. The one wording (Principle 4).
 function missingNoteText(path) {
   return `Note missing: ${String(path || '').trim().split('/').pop()}`;
+}
+
+// 1.18.0: a lecture can have up to three notes, all under Lecture Notes.
+// vaultLink is the first (the one it always had); vaultLink2 and vaultLink3
+// are the two added fields. Anything that reads a lecture's notes goes
+// through these, so rename following, missing-note flags, Copy class,
+// backups, task import and the syllabus all see every one.
+const LECTURE_NOTE_KEYS = ['vaultLink', 'vaultLink2', 'vaultLink3'];
+function lectureNotePaths(lec) {
+  return LECTURE_NOTE_KEYS.map(k => String((lec && lec[k]) || '').trim()).filter(Boolean);
 }
 
 // {{title}}-style fills in a template note. Everything else (Templater's
@@ -5791,7 +5802,7 @@ class HoldCoursePlugin extends Plugin {
     for (const sem of (this.data.semesters || [])) {
       for (const cls of (sem.classes || [])) {
         fix(cls, 'syllabusNote'); // #44
-        for (const lec of (cls.lectures || [])) fix(lec, 'vaultLink');
+        for (const lec of (cls.lectures || [])) LECTURE_NOTE_KEYS.forEach(k => fix(lec, k));
         for (const a of this._allClassAssignments(cls)) fix(a, 'linkedNote');
       }
       for (const r of (sem.resources || [])) fix(r, 'vaultLink');
@@ -7063,10 +7074,15 @@ class HoldCoursePlugin extends Plugin {
   // The Create button on the lecture and assignment screens: ask if the
   // name is taken, create, onLinked(path), then open the note in a new tab.
   createAndLinkNote(kind, cls, item, n, onLinked) {
+    const existing = this.itemNotePath(kind, cls, item, n);
+    // 1.18.0: when that name is already one of this lecture's notes, a second
+    // Create note means another note, so it's "… 2" without asking.
+    const own = kind === 'lecture' && lectureNotePaths(item).includes(existing);
     this._createNoteFlow(
-      this.itemNotePath(kind, cls, item, n),
-      (mode) => this.createItemNote(kind, cls, item, n, mode),
+      existing,
+      (mode) => this.createItemNote(kind, cls, item, n, own ? 'new' : mode),
       onLinked,
+      own,
     );
   }
 
@@ -7151,7 +7167,7 @@ class HoldCoursePlugin extends Plugin {
     }
   }
 
-  _createNoteFlow(existing, create, onLinked) {
+  _createNoteFlow(existing, create, onLinked, skipAsk = false) {
     const run = async (mode) => {
       let path;
       try {
@@ -7165,7 +7181,7 @@ class HoldCoursePlugin extends Plugin {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file) await this.openNoteFile(file);
     };
-    if (this.app.vault.getAbstractFileByPath(existing)) {
+    if (!skipAsk && this.app.vault.getAbstractFileByPath(existing)) {
       new SyllabusNoteChoiceModal(this.app, existing, run, {
         title: 'A note with this name already exists',
         body: `${existing} is already in your vault. Use it, or start a new note? Starting a new one leaves the old note where it is.`,
@@ -7400,7 +7416,7 @@ class HoldCoursePlugin extends Plugin {
       lec.id = generateId();
       lec.status = 'not-started';
       lec.date = moveDate(lec.date);
-      if (!keepNotes) { lec.notes = ''; lec.vaultLink = ''; }
+      if (!keepNotes) { lec.notes = ''; lec.vaultLink = ''; delete lec.vaultLink2; delete lec.vaultLink3; }
       for (const a of (lec.assignments || [])) resetAssignment(a);
     }
     for (const a of (cls.assignments || [])) resetAssignment(a);
@@ -8718,7 +8734,7 @@ class HoldCourseView extends ItemView {
     if (!['class', 'lecture', 'assignment'].includes(this.screen)) return false;
     const cls = (sem.classes || []).find(c => c.id === this.currentClassId);
     if (!cls) return false;
-    return (cls.lectures || []).some(l => l.vaultLink === path)
+    return (cls.lectures || []).some(l => lectureNotePaths(l).includes(path))
       || this.plugin._allClassAssignments(cls).some(a => a.linkedNote === path);
   }
 
@@ -10219,10 +10235,12 @@ class HoldCourseView extends ItemView {
     // Linked-note flag. Silent when absent — no placeholder, no greyed state.
     // Reads lec.vaultLink (the Browse/Open note/Remove field on the lecture
     // detail), not lec.notes (the Key Concepts textarea).
-    if (this.plugin.noteIsMissing(lec.vaultLink)) {
+    // 1.18.0: counts all three note fields; "Note missing" if any is gone.
+    const lecNotes = lectureNotePaths(lec);
+    if (lecNotes.some(p => this.plugin.noteIsMissing(p))) {
       right.createDiv({ cls: 'hc-lecture-note-flag hc-note-missing', text: 'Note missing' });
-    } else if ((lec.vaultLink || '').trim()) {
-      right.createDiv({ cls: 'hc-lecture-note-flag', text: 'Linked note' });
+    } else if (lecNotes.length) {
+      right.createDiv({ cls: 'hc-lecture-note-flag', text: lecNotes.length === 1 ? 'Linked note' : `${lecNotes.length} linked notes` });
     }
 
     // #9: broken out by Reading vs. everything else — "2 assignments" was
@@ -10398,12 +10416,41 @@ class HoldCourseView extends ItemView {
     const vaultLinkSection = content.createDiv('hc-assign-note-section');
 
     // 1.14.0: Create note makes one from the lecture template, linked and opened.
+    const createLectureNote = (onLinked) => this.plugin.createAndLinkNote('lecture', cls, lec, num, onLinked);
     this._renderNoteField(vaultLinkSection, {
       getPath: () => lec.vaultLink,
       setPath: (p) => { lec.vaultLink = p; },
       placeholder: 'path/to/notes.md',
-      create: (onLinked) => this.plugin.createAndLinkNote('lecture', cls, lec, num, onLinked),
+      create: createLectureNote,
     });
+
+    // 1.18.0 (user): up to two more notes under the same heading. A field
+    // shows only when it holds a note or was just added with "+ Add note";
+    // Remove empties it and hides it again. An empty field is deleted from
+    // the lecture, not kept as '', so old data stays as it was.
+    const extraKeys = LECTURE_NOTE_KEYS.slice(1);
+    const shownExtra = new Set(extraKeys.filter(k => String(lec[k] || '').trim()));
+    const extrasWrap = content.createDiv('hc-lecture-extra-notes');
+    const drawExtras = () => {
+      extrasWrap.empty();
+      for (const key of extraKeys) {
+        if (!shownExtra.has(key)) continue;
+        const field = extrasWrap.createDiv('hc-assign-note-section hc-lecture-extra-note');
+        this._renderNoteField(field, {
+          getPath: () => lec[key],
+          setPath: (p) => { if (p) lec[key] = p; else delete lec[key]; },
+          placeholder: 'path/to/another-note.md',
+          create: createLectureNote,
+          onChange: () => { if (!lec[key]) { shownExtra.delete(key); drawExtras(); } },
+        });
+      }
+      const free = extraKeys.find(k => !shownExtra.has(k));
+      if (free) {
+        const addBtn = extrasWrap.createEl('button', { cls: 'hc-btn hc-btn--sm hc-lecture-add-note', text: '+ Add note' });
+        addBtn.addEventListener('click', () => { shownExtra.add(free); drawExtras(); });
+      }
+    };
+    drawExtras();
 
     // #9: split into Readings and Assignments, mirroring the class-level
     // tabs — "Assignments" here used to mean "everything for this lecture,"

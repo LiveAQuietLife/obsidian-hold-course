@@ -1995,6 +1995,18 @@ body.is-phone .hc-arrange-btn {
   margin-bottom: 16px;
 }
 
+/* 1.18.0: the extra lecture notes and "+ Add note" sit close under the
+   first note field. */
+.hc-assign-note-section:has(+ .hc-lecture-extra-notes) {
+  margin-bottom: 6px;
+}
+.hc-lecture-extra-notes {
+  margin-bottom: 16px;
+}
+.hc-lecture-extra-notes .hc-assign-note-section {
+  margin-bottom: 6px;
+}
+
 /* #11: a flexible field with min-width:0 sharing a nowrap row with
    buttons that can't shrink — the buttons take their width first and the
    path absorbs the shortfall. flex-wrap is a no-op where there's room, so
