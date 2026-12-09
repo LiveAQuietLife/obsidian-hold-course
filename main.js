@@ -10365,7 +10365,21 @@ class HoldCourseView extends ItemView {
 
     // Date
     if (lec.date) {
-      content.createDiv({ cls: 'hc-lecture-detail-date', text: formatDateLong(lec.date) });
+      const dateEl = content.createDiv({ cls: 'hc-lecture-detail-date', text: formatDateLong(lec.date) });
+      if (cls.courseUrl) dateEl.addClass('hc-lecture-detail-date--tight');
+    }
+
+    // Course page (2026-12-09): the class's website, as on the class page, so a
+    // lecture opened from the Calendar reaches the course in one click.
+    if (cls.courseUrl) {
+      const courseEl = content.createDiv('hc-lecture-detail-course');
+      const courseIcon = courseEl.createSpan({ cls: 'hc-inline-icon' });
+      setIcon(courseIcon, 'external-link');
+      courseIcon.style.color = accentText(color);
+      const courseLink = courseEl.createEl('a', { text: 'Course page', href: cls.courseUrl });
+      courseLink.setAttribute('target', '_blank');
+      courseLink.setAttribute('rel', 'noopener noreferrer');
+      courseLink.style.color = accentText(color);
     }
 
     // Status + actions row

@@ -1604,6 +1604,19 @@ body.is-phone .hc-arrange-btn {
   margin-bottom: 20px;
 }
 
+/* Course page link under the date (2026-12-09); the date tightens above it. */
+.hc-lecture-detail-date--tight { margin-bottom: 6px; }
+
+.hc-lecture-detail-course {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 20px;
+}
+
+.hc-lecture-detail-course a { text-decoration: none; }
+
 .hc-lecture-detail-actions {
   display: flex;
   align-items: center;
