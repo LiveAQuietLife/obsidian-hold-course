@@ -26,6 +26,7 @@ Everything Hold Course does, section by section. New to Hold Course? The [README
 - [Calendar View](#calendar-view)
 - [Assignments View](#assignments-view)
 - [Courses](#courses)
+- [Search](#search)
 - [HC Today Sidebar](#hc-today-sidebar)
 - [Daily Note Agenda](#daily-note-agenda)
 - [Reminders](#reminders)
@@ -131,11 +132,15 @@ Only the class name is required; fill in the rest as you have it. A class withou
 
 **Opening a class:** Click the class card. Each class has five tabs: **Lectures**, **Assignments**, **Readings**, **Exams**, and **Library**, plus a sixth, **[Grades](#grades)**, when the class tracks grades.
 
+**Next and previous class:** Arrows at the top right of a class page step to the previous or next class, in the order of the cards on the Overview, and show where you are (2 / 5). You stay on the same tab, so you can go through every class's Assignments in a row. A tab the next class doesn't have, such as Grades, opens its Lectures instead. Only ongoing classes are included: completed and dropped classes are skipped, and a finished class shows no arrows.
+
+**Arranging classes:** To change the order of the class cards, choose **Arrange classes…** from any class card's menu (shown once a semester has two classes). Move classes up and down in the list, then click **Done**. **Cancel** leaves the order as it was. Finished classes are in the list too, dimmed. The order is the same on every device, and the class arrows follow it.
+
 **Study groups:** A [group](#groups) linked to a class shows as a **Study group** line in the class's header, with its next meeting. Click it to open the group.
 
 **Editing, copying, or deleting a class:** On the dashboard, hovering near the top right of a class card reveals a menu to **Edit class** and **Delete class**. **Copy to semester…** is on the class's own menu and on its right-click menu in Courses — see [Copying a Class](#copying-a-class). A class can also be edited from the **Edit** button in its detail screen — editing uses the same Details/People/Schedule tabs as adding a class.
 
-**Class schedule:** When a class has meeting days, a start and end time, and a start and end date all set, Hold Course knows exactly when that class meets. Log a lecture on a day that matches, and its meeting time is shown automatically — no need to re-enter it per lecture. Leave any one of those fields blank and nothing changes: this is entirely opt-in, and existing classes are unaffected until you fill them in. Times are entered with a custom picker — hour and minute dropdowns with an AM/PM toggle — to match the rest of the plugin.
+**Class schedule:** When a class has meeting days, a start and end time, and a start and end date all set, Hold Course knows exactly when that class meets. Log a lecture on a day that matches, and its meeting time is shown automatically — no need to re-enter it per lecture. Leave any one of those fields blank and nothing changes: this is entirely opt-in, and existing classes are unaffected until you fill them in. Times are entered with a custom picker — hour and minute dropdowns with an AM/PM toggle — to match the rest of the plugin. With the [24-hour time format](#display), the hour runs 00–23 and there's no AM/PM.
 
 **Different times on different days:** for a class that meets at 9:00 on Wednesday and 1:00 on Friday, turn on **Different times on some days** under the usual start and end time, and set each day's times. The switch appears once a class has two or more meeting days. Today, the Calendar, the daily note agenda, the calendar file, [reminders](#reminders), and an exported syllabus use each day's own time. The card and header group days by time, such as `Mon · Wed 9:00–10:15 · Fri 1:00–2:15`. Turn the switch off and every day goes back to the usual time.
 
@@ -158,7 +163,7 @@ Turning either one off changes nothing else.
 
 > **Note:** The professor email link requires a default mail client configured on your system (such as Mail on macOS or Outlook on Windows). If no default mail client is set, the link may not open.
 
-**Course page URL:** If a URL is saved to the class, it appears as a quiet external-link icon next to the class name on the dashboard card, and as a "Course page" link in the class header. Useful for linking to a course portal, Coursera page, or syllabus hosted online.
+**Course page URL:** If a URL is saved to the class, it appears as a quiet external-link icon next to the class name on the dashboard card, as a "Course page" link in the class header, and on each lecture's page under its date, so a lecture opened from the Calendar or Today is one click from the course site. Useful for linking to a course portal, Coursera page, or syllabus hosted online.
 
 **Meeting link:** A recurring meeting link — Zoom or similar — kept separate from the course page URL, since a course portal and a place to join class are different things. It appears in the class header next to the meeting days, because when class happens and how you get there is really one question.
 
@@ -216,13 +221,28 @@ Dates can be filled in for you. Pick the first day of class, confirm the meeting
 
 For an [online class](#classes), automatic dating is hidden, since there are no meeting days to follow; a date typed at the end of a line is still used.
 
+A list number or bullet at the start of a line ("1.", "2)", "-", "•") is dropped, so a numbered list pastes cleanly. Titles that only look like one, such as "1 Corinthians" or "3.2 Exercises", are kept.
+
+Lists copied from YouTube and similar sites often have a blank line after every lecture. When a paste is spaced like that, single blank lines are ignored, and it takes two blank lines in a row to skip a meeting. A note under the preview says so.
+
 A live preview shows every parsed lecture and the date it will land on before anything is added. Short titles are highlighted for a second look, since a pasted line break can quietly split one lecture into two. A bulk add can't be undone in a single step, so the preview is worth reading.
+
+**Editing many lectures at once:** Click **Edit lectures** next to Bulk add. Tick the lectures you want (**Select all**, or **Select undated** for the ones with no date yet), then:
+
+- **Assign dates:** pick the first day and the meeting days. The ticked lectures get dates in list order, one per meeting, and a preview shows each date first. Lectures that already have a date are re-dated. This works for [online classes](#classes) too; pick the days yourself.
+- **Delete…:** removes the ticked lectures, after one confirmation.
 
 **Status:** Each lecture has a status pill that cycles through **Not Started / In Progress / Done**. Click the pill — from the list or the detail screen — to advance it. Done lectures appear with muted styling — present in the record, but visually stepped back so your attention goes to what's ahead. Completed lectures can be hidden completely by using the **Show done/Hide done** toggle.
 
 **Sort order:** Use the sort toggle to switch between oldest-first and newest-first. Dated lectures sort by date. A lecture without a date stays where you added it, so an undated Lecture 1 still comes before a dated Lecture 2. Lecture numbers follow the same order.
 
 **Lecture detail:** Click a lecture to open its detail screen, where you can edit its fields, jot key concepts and lesson goals, link the lecture to a note in your vault or [create a new one](#linked-notes), and see every assignment attached to it. Assignments can be added here one at a time or in bulk.
+
+**More than one note:** Under the Lecture Notes field, **+ Add note** opens a second note field, and then a third, for a transcript, an AI summary, or your own notes next to the main one. Each works like the first: browse for a note or create one. **Remove** clears a field and hides it again. Every linked note follows renames, is flagged when it goes missing, and is listed in an exported [syllabus](#syllabus).
+
+**Reading time:** When a lecture's readings are linked to Markdown notes, the page shows how long they take under **Readings**, such as `~1 h 5 min of reading · ~40 min left`. It uses your words-per-minute setting and any progress you've logged ([Measuring in words](#measuring-in-words)). Readings tracked in pages, or linked to a PDF, aren't counted.
+
+**Arrows:** Lecture, assignment, and exam pages have previous/next arrows. They step through the list you opened the item from, in its order and with its filters, so with Newest first or Hide done on, the arrows follow that. From the Calendar, Today, or a link they follow the class's own order.
 
 ---
 
@@ -238,7 +258,7 @@ Inside a class, the **Assignments** tab lists all logged assignments.
 
 **Due time:** An assignment can also have a **Due time**, for work due at 11:59 PM or before class. The time shows on the assignment's page, in the [HC Today sidebar](#hc-today-sidebar) and the [daily note agenda](#daily-note-agenda), and on the [Calendar](#calendar-view), and a timed assignment sorts by its time in Today. Leave it blank and the assignment is due that day, as before.
 
-**Bulk adding assignments:** Open a lecture and click **Bulk add** in its Assignments section. One assignment per line — each becomes an assignment attached to that lecture and inherits the lecture's date as its due date. One type applies to the whole batch, so paste one kind at a time. A live preview shows every assignment before anything is added, and the same caution applies: check the rows, because a bulk add can't be undone in a single step.
+**Bulk adding assignments:** Open a lecture and click **Bulk add** in its Assignments section. One assignment per line — each becomes an assignment attached to that lecture and inherits the lecture's date as its due date. One type applies to the whole batch, so paste one kind at a time. A list number or bullet at the start of a line is dropped. A live preview shows every assignment before anything is added, and the same caution applies: check the rows, because a bulk add can't be undone in a single step.
 
 **Recurring assignments:** For work that repeats, such as weekly responses, discussion posts, quizzes, or problem sets, click **Repeat…** next to **+ Add Assignment** (or run **Add a recurring assignment**). Fill in:
 
@@ -430,7 +450,7 @@ The **Library** tab collects every resource associated with a class — books, a
 
 **Adding a resource:** Click **+ Add Resource** to add a resource directly to the Library. Resource types include Book, PDF, Handout, Article, Online resource, and Other. If the title (and author) match a book already in the Library, a note under Author says so, with **Use that one** to add the book to this class instead of making a second copy. A title that's only similar gets a note to check, and nothing else changes.
 
-**Bulk add:** To enter a whole reading list at once, click **Bulk add** and paste it, one resource per line as `Title by Author`. Two columns copied from a spreadsheet (title, then author) work too. Choose the classes, Required or Recommended, and the type (Book unless you change it), then check the preview before adding:
+**Bulk add:** To enter a whole reading list at once, click **Bulk add** and paste it, one resource per line as `Title by Author`. Two columns copied from a spreadsheet (title, then author) work too, and a list number or bullet at the start of a line is dropped. Choose the classes, Required or Recommended, and the type (Book unless you change it), then check the preview before adding:
 
 - a book already in the Library is added to the class instead of added twice (**In Library: tag to…**);
 - a similar title is marked **Check** so you can untick it if it's the same book;
@@ -566,7 +586,7 @@ The **Calendar** shows all your lectures, assignments, and exams across all clas
 
 **In your own calendar app:** see [Export](#export) to put Hold Course's schedule into Google Calendar, Apple Calendar, or Outlook.
 
-**Day detail:** Click any day to open a popover listing every item scheduled for that date, each labeled with its type and class. Click any item in the popover to view its full detail screen.
+**Day detail:** Click any day to open a popover listing every item scheduled for that date, each labeled with its type and class. A busy day's list scrolls inside the popover. Click any item in the popover to view its full detail screen.
 
 Done items appear with strikethrough and muted styling in both the calendar and the day detail popover.
 
@@ -609,6 +629,22 @@ Columns are semester, course code, course name, credits, grade, and status. On a
 Click any row to open that class's Lectures tab. Right-clicking a class here is also how you [move it to a different semester](#moving-a-class).
 
 **Groups:** Once you have a [group](#groups), Courses has **Classes** and **Groups** tabs. The Groups tab lists every group, with its class, how long it runs, and how many meetings have notes. The filters and the class and credit totals apply to Classes only.
+
+---
+
+## Search
+
+Click the **Search** box at the right end of the toolbar, or run **Search** from the command palette, and type part of a title. Search finds:
+
+- **classes**, by code, name, or professor;
+- **lectures**, by title, or by their class's professor;
+- **assignments** and readings, **exams**, **Library** resources, and **groups**, by title.
+
+Every word you type must be in the title, in any order, and part of a word is enough: "gen intro" finds "Introduction to Genesis". The matching words are highlighted. Each result has a line under it with what it is, its class, semester, and date. Pick one to open it.
+
+All semesters are searched, except ones you've removed from the list. Matches in the semester you're viewing come first, then older ones. A professor's name lists that class first, then its lectures by date.
+
+On a phone the box is just a magnifying glass.
 
 ---
 
@@ -816,6 +852,7 @@ The same three exports, and restore, are in the [command palette](#command-palet
 Hold Course registers several commands in Obsidian's command palette (Ctrl/Cmd+P) for quick access without opening the plugin first:
 
 - Open Hold Course — opens the main tab
+- Search — finds a class, lecture, assignment, exam, resource, or group by title (see [Search](#search))
 - Open Hold Course — Today — opens the Today sidebar
 - Add a class — opens the Add Class dialog for the active semester
 - Add a group — opens the Add Group dialog
@@ -847,7 +884,9 @@ Any lecture, assignment, or exam can be linked to an existing note in your vault
 - **Where:** in a folder for each class (named by its code, or its name if it has no code) inside the **Notes folder** from [Settings → Notes](#settings), or the top of the vault if that's blank.
 - **Name:** from a pattern you can change. Lecture notes default to `{code} L{n} {title}`, for example "OT 5200 L02 Primeval History", and assignment notes to `{code} {title}`. The fill-ins are `{code}`, `{class}`, `{n}` (the lecture number, two digits), `{title}`, and `{date}`; for an assignment, `{n}` is its lecture's number.
 - **Template:** pick a template note for lectures and one for assignments. Hold Course fills in `{{title}}`, `{{code}}`, `{{class}}`, `{{n}}`, `{{date}}`, and `{{professor}}`, and leaves everything else as written, including Templater code. Without a template, the note gets `course`, `lecture`, `date`, and `type` properties (for use in Bases) and a title heading.
-- **Name already taken:** Hold Course asks whether to **Use existing note** (link the one that's there) or **Start a new one**, which leaves the old note where it is.
+- **Name already taken:** Hold Course asks whether to **Use existing note** (link the one that's there) or **Start a new one**, which leaves the old note where it is. In a lecture's second or third note field, if the name taken is this lecture's own note, it makes "… 2" without asking.
+
+**More notes on a lecture:** a lecture can link up to three notes; see [Lectures](#lectures).
 
 **Meeting notes:** **Create note** on a [group](#groups)'s meeting works the same way.
 
@@ -876,6 +915,8 @@ Hold Course's settings are under *Settings > Community plugins > Hold Course*, o
 **Interface scale** — a slider from 90% to 150%, in 10% steps. Desktop and mobile each keep their own scale. It scales the whole interface together — text, icons, and spacing — rather than just enlarging the type, which is what makes it useful on an e-ink tablet or in a narrow pane. Above 100% some control rows scroll sideways rather than shrink, so everything stays reachable instead of clipped. On a phone, rows of buttons wrap onto a second line instead.
 
 This works on desktop and Android. It has no effect on iOS, which doesn't support the underlying CSS property — the setting is simply inert there rather than broken.
+
+**Time format** — **Auto** (the default) follows your system's region settings; or choose **12-hour** (2:30 PM) or **24-hour** (14:30). It sets how times are shown everywhere and how the time pickers work.
 
 **Dim finished classes and groups** — on by default. Fades the Overview cards of completed or dropped classes and ended groups. Their status tag shows either way.
 
@@ -943,6 +984,8 @@ A few things work differently by necessity:
 - **Card menus are always visible.** On desktop, the Edit/Move/Delete menu on a class card appears on hover. A finger can't hover, so on mobile the menu is simply always shown.
 - **Modals can't be dragged on a phone.** The drag bar is hidden there, since a phone modal is effectively full-screen and has nowhere to move to. Tablets keep it.
 - **No logo on a phone.** The Hold Course name above the breadcrumb is hidden there, since Obsidian's header already shows it, so the breadcrumb gets the whole line. If it still doesn't fit, the semester name is shortened.
+- **Tabs without icons.** The toolbar tabs (Overview, Assignments, Calendar, Courses) show just their names on a phone, and [Search](#search) is a magnifying glass, so they all fit on one row.
+- **One class card per row.** The Overview's class cards go into one column when the pane is narrow, on a phone or in a sidebar.
 - **Button rows wrap.** When the buttons above a list (such as **Bulk add** and **Add resource** in the Library) don't fit across the screen, they go onto a second line. Sideways scrolling would compete with Obsidian's swipe to open the sidebars.
 - **Interface scale** is worth a look on mobile, and a phone keeps its own — see [Settings](#settings).
 - **Reminders show only while Obsidian is in front.** A phone pauses Obsidian in the background, so a reminder waits until you open it, and the sound may not play. See [Reminders](#reminders).
