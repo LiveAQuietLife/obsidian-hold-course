@@ -10523,7 +10523,9 @@ class HoldCourseView extends ItemView {
 
     // Vault link section
     content.createDiv({ cls: 'hc-lecture-section-label', text: 'Lecture Notes' });
-    const vaultLinkSection = content.createDiv('hc-assign-note-section');
+    // hc-lecture-main-note: the extra notes always follow, so this field sits
+    // close above them (a class, not :has(), per the Obsidian review lint).
+    const vaultLinkSection = content.createDiv('hc-assign-note-section hc-lecture-main-note');
 
     // 1.14.0: Create note makes one from the lecture template, linked and opened.
     const createLectureNote = (onLinked) => this.plugin.createAndLinkNote('lecture', cls, lec, num, onLinked);

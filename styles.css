@@ -2041,7 +2041,7 @@ body.is-phone .hc-arrange-btn {
 
 /* 1.18.0: the extra lecture notes and "+ Add note" sit close under the
    first note field. */
-.hc-assign-note-section:has(+ .hc-lecture-extra-notes) {
+.hc-assign-note-section.hc-lecture-main-note {
   margin-bottom: 6px;
 }
 .hc-lecture-extra-notes {
