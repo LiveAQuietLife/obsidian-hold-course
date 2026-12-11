@@ -13,6 +13,9 @@ const {
   FuzzySuggestModal,
   AbstractInputSuggest,
   MarkdownRenderChild,
+  SuggestModal,
+  prepareSimpleSearch,
+  renderMatches,
   Platform,
 } = require('obsidian');
 
@@ -489,6 +492,59 @@ function forEachAssignment(semesters, fn) {
       forEachClassAssignment(cls, (a, lec) => fn(a, cls, lec, sem));
     }
   }
+}
+
+// ─── Search (1.18.0) ──────────────────────────────────────────────────────────
+// Everything the Search box can find, by title: classes, lectures,
+// assignments, exams, Library resources in every semester that isn't
+// removed, plus groups. The semester passed as currentSemId (the one being
+// viewed) is listed first and its items marked current, so they rank first;
+// groups live outside semesters and count as current. Each item carries what
+// opening it needs: kind, sem, cls, and the item itself.
+function buildSearchItems(data, currentSemId) {
+  const items = [];
+  const sems = ((data && data.semesters) || []).filter(s => !isSemesterRemoved(s));
+  const ordered = [...sems.filter(s => s.id === currentSemId), ...sems.filter(s => s.id !== currentSemId)];
+  for (const sem of ordered) {
+    const current = sem.id === currentSemId;
+    const add = (kind, title, extra) => {
+      const t = String(title || '').trim();
+      if (t) items.push({ kind, title: t, sem, current, ...extra });
+    };
+    for (const cls of (sem.classes || [])) {
+      // The professor counts for the class and its lectures (user, 2026-12-10).
+      const prof = String(cls.professorName || '').trim();
+      add('class', classFullName(cls), { cls, prof });
+      for (const lec of (cls.lectures || [])) add('lecture', lec.title, { cls, lec, prof, date: lec.date || '' });
+      for (const exam of (cls.exams || [])) add('exam', exam.title || exam.type || 'Exam', { cls, exam, date: exam.dueDate || '' });
+    }
+    forEachAssignment([sem], (a, cls, lec) => add('assignment', a.title, { cls, lec: lec || null, assignment: a, date: a.dueDate || '' }));
+    // A resource opens under a class: its first class, else the semester's
+    // first. With no classes at all there's nowhere to show it.
+    for (const res of (sem.resources || [])) {
+      const classes = sem.classes || [];
+      const cls = classes.find(c => (res.classIds || []).includes(c.id)) || classes[0];
+      if (cls) add('resource', res.author ? `${res.title} — ${res.author}` : res.title, { cls, resource: res });
+    }
+  }
+  for (const group of ((data && data.groups) || [])) {
+    const t = String(group.name || '').trim();
+    if (t) items.push({ kind: 'group', title: t, sem: null, current: true, group });
+  }
+  return items;
+}
+
+// The small line under a result: what it is, its class, its semester, and a
+// date when it has one.
+function searchItemMeta(item) {
+  const kindLabel = { class: 'Class', lecture: 'Lecture', exam: 'Exam', resource: 'Library', group: 'Group' }[item.kind]
+    || (item.assignment && item.assignment.type) || 'Assignment';
+  const parts = [kindLabel];
+  if (item.cls && item.kind !== 'class' && item.kind !== 'resource') parts.push(classLabel(item.cls));
+  if (item.prof) parts.push(item.prof);
+  if (item.sem) parts.push(item.sem.name);
+  if (item.date) parts.push(formatDate(item.date));
+  return parts.join(' · ');
 }
 
 // ─── The saved-meeting walker (Principle 3) ──────────────────────────────────
@@ -5250,6 +5306,9 @@ class HoldCoursePlugin extends Plugin {
       callback: () => this.activateView(),
     });
 
+    // 1.18.0: search by title, also from the Search box in the top bar.
+    this.addCommand({ id: 'search', name: 'Search', callback: () => this.openSearch() });
+
     // 1.14.0 exports.
     this.addCommand({ id: 'export-calendar', name: 'Export calendar (.ics)', callback: () => this.writeCalendar(false) });
     this.addCommand({ id: 'export-csv', name: 'Export items as CSV', callback: () => this.exportCsv() });
@@ -5734,6 +5793,35 @@ class HoldCoursePlugin extends Plugin {
 
   refreshAgendaBlocks() {
     for (const b of (this._agendaBlocks || [])) b.draw();
+  }
+
+  // 1.18.0: the Search box. The semester being viewed in the main tab (or the
+  // current one) ranks first.
+  openSearch() {
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+    const view = leaf && leaf.view instanceof HoldCourseView ? leaf.view : null;
+    const sem = view ? view._getViewedSemester() : this.getCurrentSemester();
+    const items = buildSearchItems(this.data, sem ? sem.id : null);
+    new SearchSuggestModal(this.app, items, item => this.openSearchResult(item)).open();
+  }
+
+  // Opens a search result in the main tab. An item in another semester passes
+  // that semester, as a click through from Courses does.
+  async openSearchResult(item) {
+    await this.activateView();
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+    if (leaf && leaf.loadIfDeferred) await leaf.loadIfDeferred();
+    const view = leaf && leaf.view;
+    if (!(view instanceof HoldCourseView)) return;
+    if (item.kind === 'group') { view.navigateToGroup(item.group.id); return; }
+    const cur = this.getCurrentSemester();
+    const semId = cur && item.sem && item.sem.id === cur.id ? null : (item.sem ? item.sem.id : null);
+    const c = item.cls.id;
+    if (item.kind === 'class')      view.navigate('class', c, null, null, null, null, semId);
+    if (item.kind === 'lecture')    view.navigate('lecture', c, item.lec.id, null, null, null, semId);
+    if (item.kind === 'assignment') view.navigate('assignment', c, item.lec ? item.lec.id : null, item.assignment.id, null, null, semId);
+    if (item.kind === 'exam')       view.navigate('exam', c, null, null, item.exam.id, null, semId);
+    if (item.kind === 'resource')   view.navigate('resource', c, null, null, null, item.resource.id, semId);
   }
 
   // Opens a date item (lecture, assignment, exam) in the main view. Was the
@@ -8923,6 +9011,14 @@ class HoldCourseView extends ItemView {
       btn.createSpan({ text: item.label });
       btn.addEventListener('click', () => this.navigate(item.screen));
     }
+
+    // 1.18.0: a small search box, last so Overview stays first; opens the
+    // Search dialog.
+    const search = nav.createEl('button', { cls: 'hc-search-box' });
+    search.setAttribute('aria-label', 'Search');
+    setIcon(search.createSpan({ cls: 'hc-nav-icon' }), 'search');
+    search.createSpan({ cls: 'hc-search-box-text', text: 'Search' });
+    search.addEventListener('click', () => this.plugin.openSearch());
   }
 
   _renderBreadcrumb(bc) {
@@ -17475,6 +17571,67 @@ class ResourcePickSuggestModal extends FuzzySuggestModal {
   }
 
   onChooseItem(resource) { this.onChoose(resource); }
+}
+
+// ─── Search modal (1.18.0) ────────────────────────────────────────────────────
+// Search over buildSearchItems(), words as typed: every word must appear in
+// the title, in any order, part of a word allowed (Obsidian's simple search,
+// as in its vault search). Fuzzy matching was dropped (user, 2026-12-10):
+// "calhoun" matched "Histori-cal … Geograp-h-ical … Backgr-oun-d". A class
+// and its lectures are also found by the class's professor. Matches in the
+// current semester (and groups) come first, then the rest; within each,
+// classes first, then best match. Up to 100 shown. Each row
+// shows the title, with the matched words marked, and a line saying what and
+// where it is. An empty box lists the current semester's items first.
+function searchItemText(item) {
+  return item.prof ? `${item.title} ${item.prof}` : item.title;
+}
+
+function searchItems(items, query, limit = 100) {
+  const q = String(query || '').trim();
+  if (!q) return items.slice(0, limit).map(item => ({ item, match: { score: 0, matches: [] } }));
+  const test = prepareSimpleSearch(q);
+  const found = [];
+  items.forEach((item, i) => {
+    const match = test(searchItemText(item));
+    if (match) found.push({ item, match, i });
+  });
+  // Title hits rank by match score. Items found only by the professor (a
+  // class's lectures) have no score worth comparing, so they go after the
+  // title hits, by date (undated last), then in list order.
+  const isClass = it => (it.kind === 'class' ? 1 : 0);
+  for (const f of found) f.inTitle = (f.match.matches || []).some(([s]) => s < f.item.title.length) ? 1 : 0;
+  const byDate = (a, b) => ((a.item.date || '9999') < (b.item.date || '9999') ? -1 : (a.item.date || '9999') > (b.item.date || '9999') ? 1 : 0);
+  found.sort((a, b) => (b.item.current - a.item.current) || (isClass(b.item) - isClass(a.item))
+    || (b.inTitle - a.inTitle)
+    || (a.inTitle ? b.match.score - a.match.score : byDate(a, b)) || (a.i - b.i));
+  return found.slice(0, limit).map(({ item, match }) => ({ item, match }));
+}
+
+class SearchSuggestModal extends SuggestModal {
+  constructor(app, items, onChoose) {
+    super(app);
+    this.items = items;
+    this.onChoose = onChoose;
+    this.limit = 100;
+    this.emptyStateText = 'No matches.';
+    this.setPlaceholder('Search classes, lectures, assignments, exams, Library, groups…');
+    this.modalEl.addClass('hc-search-modal');
+  }
+
+  getSuggestions(query) { return searchItems(this.items, query, this.limit); }
+
+  renderSuggestion(result, el) {
+    el.addClass('hc-search-result');
+    const titleEl = el.createDiv('hc-search-title');
+    // Mark only what falls in the title; a professor match shows on the line below.
+    const len = result.item.title.length;
+    const inTitle = (result.match.matches || []).filter(([s, e]) => e <= len);
+    renderMatches(titleEl, result.item.title, inTitle);
+    el.createDiv({ cls: 'hc-search-meta', text: searchItemMeta(result.item) });
+  }
+
+  onChooseSuggestion(result) { this.onChoose(result.item); }
 }
 
 // ─── Quick-add resource modal ─────────────────────────────────────────────────

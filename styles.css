@@ -151,6 +151,28 @@
 
 .hc-nav-icon svg { width: 13px; height: 13px; }
 
+/* Search box (1.18.0): looks like a small field, opens the Search dialog. */
+.hc-search-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 5px 9px;
+  min-width: 110px;
+  margin-left: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-modifier-form-field);
+  color: var(--text-faint);
+  cursor: text;
+  font-family: inherit;
+}
+
+.hc-search-box:hover { border-color: var(--background-modifier-border-hover); color: var(--text-muted); }
+
+.hc-search-result { display: flex; flex-direction: column; gap: 2px; }
+.hc-search-meta { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+
 /* #32: on phone the breadcrumb shrinks to 0 but the nav buttons still don't
    fit beside the logo, so they overflowed off the right edge and got clipped
    by .hc-root's overflow:hidden. Force nav onto its own full-width row
@@ -163,6 +185,15 @@ body.is-phone .hc-toolbar {
 body.is-phone .hc-nav {
   flex: 1 1 100%;
 }
+
+/* Search: icon only on a phone, so the four tabs keep their room. */
+body.is-phone .hc-search-box { min-width: 0; margin-left: 0; padding: 5px 8px; flex: 0 0 auto; }
+body.is-phone .hc-search-box-text { display: none; }
+
+/* 1.18.0 (user, 2026-12-11): with icons and labels the four tabs took about
+   375px, so the search icon was pushed past the right edge and clipped. On a
+   phone the tabs show labels only; the search box keeps its icon. */
+body.is-phone .hc-nav-btn .hc-nav-icon { display: none; }
 
 body.is-phone .hc-nav-btn {
   /* Buttons had no min-width:0, so icon+label refused to shrink and pushed
