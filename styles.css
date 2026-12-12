@@ -4611,3 +4611,14 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* Status symbols (opt-in): small shape before a due-date note. */
+.hc-status-icon {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.hc-status-icon svg {
+  width: 1em;
+  height: 1em;
+}
