@@ -920,6 +920,8 @@ This works on desktop and Android. It has no effect on iOS, which doesn't suppor
 
 **Dim finished classes and groups** — on by default. Fades the Overview cards of completed or dropped classes and ended groups. Their status tag shows either way.
 
+**Due today in orange** — off by default. Shows items due today in orange instead of red, so they stand apart from overdue ones.
+
 **Open Today when Obsidian starts** — on by default. Turn it off to open the [Today sidebar](#hc-today-sidebar) only when you ask for it.
 
 ### Coursework

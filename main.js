@@ -2743,7 +2743,16 @@ function getDueInfo(isoDate) {
   const red       = dueRed(false);
   const redNote   = (isEink() && isDarkTheme()) ? '#F87171' : '#A32D2D';
   if (diff < 0)  return { label: `${dateStr} · overdue`, color: red, note: 'Overdue', noteColor: redNote, urgency: 'overdue' };
-  if (diff === 0) return { label: `${dateStr} · today`,   color: red, note: 'Today',   noteColor: redNote, urgency: 'today' };
+  if (diff === 0) {
+    // Opt-in (`dueTodayOrange`, mirrored on <body>): due today in orange, so it
+    // reads as "now" without sharing overdue's red.
+    if (document.body.classList.contains('hc-due-today-orange')) {
+      const orange     = isDarkTheme() ? '#F4693A' : (isEink() ? '#B03A12' : '#E2531F');
+      const orangeNote = isDarkTheme() ? '#F4693A' : '#B03A12';
+      return { label: `${dateStr} · today`, color: orange, note: 'Today', noteColor: orangeNote, urgency: 'today' };
+    }
+    return { label: `${dateStr} · today`,   color: red, note: 'Today',   noteColor: redNote, urgency: 'today' };
+  }
   if (diff === 1) return { label: `${dateStr} · tomorrow`,color: amber, note: 'Tomorrow',noteColor: amberNote, urgency: 'soon' };
   if (diff <= 7)  return { label: `${dateStr} · ${diff} days`, color: amber, note: `${diff} days`, noteColor: amberNote, urgency: 'soon' };
   return { label: dateStr, color: 'var(--text-muted)', note: `${diff} days`, noteColor: 'var(--text-faint)', urgency: 'upcoming' };
@@ -5534,7 +5543,10 @@ class HoldCoursePlugin extends Plugin {
   }
 
   applyEinkClass() {
-    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+    for (const doc of this._hcDocs()) {
+      doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+      doc.body.classList.toggle('hc-due-today-orange', !!this.data.settings.dueTodayOrange);
+    }
   }
 
   // 1.17.1: Obsidian 1.16.0's native interface on phones draws Settings and
@@ -7990,6 +8002,20 @@ class HoldCourseSettingTab extends PluginSettingTab {
         .onChange(async (on) => {
           if (on) delete this.plugin.data.settings.dimFinished;
           else this.plugin.data.settings.dimFinished = false;
+          await this.plugin.save();
+          this.plugin.refreshMainView();
+        }));
+
+    new Setting(containerEl)
+      .setName('Due today in orange')
+      .setDesc('Shows items due today in orange instead of red, so they stand apart from overdue ones. Off by default.')
+      .addToggle((toggle) => toggle
+        .setValue(!!this.plugin.data.settings.dueTodayOrange)
+        .onChange(async (value) => {
+          // Presence-only: absent means off.
+          if (value) this.plugin.data.settings.dueTodayOrange = true;
+          else delete this.plugin.data.settings.dueTodayOrange;
+          this.plugin.applyEinkClass();
           await this.plugin.save();
           this.plugin.refreshMainView();
         }));
@@ -10651,7 +10677,7 @@ class HoldCourseView extends ItemView {
         dueEl.createDiv({ cls: 'hc-lecture-assign-due-label', text: 'Due' });
         const dueDate = dueEl.createDiv({ cls: 'hc-lecture-assign-due-date', text: formatDate(a.dueDate) });
         if ((info?.urgency === 'overdue' || info?.urgency === 'today') && !isDoneLike(a.status)) {
-          dueDate.style.color = dueRed(false);
+          dueDate.style.color = info.urgency === 'today' ? info.color : dueRed(false);
           if (info.urgency === 'overdue') {
             dueEl.createDiv({ cls: 'hc-lecture-assign-overdue', text: 'Overdue' });
           }
