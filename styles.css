@@ -4622,3 +4622,13 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
   width: 1em;
   height: 1em;
 }
+
+/* Status symbols in Today rows: shape instead of the round dot. */
+.hc-today-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.hc-today-icon svg {
+  width: 14px;
+  height: 14px;
+}
