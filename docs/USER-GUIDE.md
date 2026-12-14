@@ -916,6 +916,8 @@ Hold Course's settings are under *Settings > Community plugins > Hold Course*, o
 
 This works on desktop and Android. It has no effect on iOS, which doesn't support the underlying CSS property — the setting is simply inert there rather than broken.
 
+**Status symbols** — off by default. Adds a small symbol next to due-date notes and in the Today overview rows, so urgency shows without color: a clock with an exclamation mark for overdue, an alarm clock for due today, a clock for coming up within a week. In the Today overview the symbol replaces the round dot. Independent of Grayscale display mode.
+
 **Time format** — **Auto** (the default) follows your system's region settings; or choose **12-hour** (2:30 PM) or **24-hour** (14:30). It sets how times are shown everywhere and how the time pickers work.
 
 **Dim finished classes and groups** — on by default. Fades the Overview cards of completed or dropped classes and ended groups. Their status tag shows either way.
