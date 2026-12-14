@@ -10693,6 +10693,8 @@ class HoldCourseView extends ItemView {
             addStatusIcon(dueEl.createDiv({ cls: 'hc-lecture-assign-overdue', text: 'Overdue' }), 'overdue');
           }
         }
+        // Today/soon have no text label here, so the shape goes on the date itself.
+        if ((info?.urgency === 'today' || info?.urgency === 'soon') && !isDoneLike(a.status)) addStatusIcon(dueDate, info.urgency);
       }
     }
   }
