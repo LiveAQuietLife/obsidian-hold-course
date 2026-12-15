@@ -2673,6 +2673,33 @@ function isEink() {
   return document.body.classList.contains('hc-eink');
 }
 
+// Status symbols: a shape per due urgency, so overdue/today/soon read without
+// colour (e-ink, grayscale phones). Opt-in via the `statusSymbols` setting,
+// mirrored on <body> as .hc-status-symbols like .hc-eink above.
+const URGENCY_ICON = { overdue: 'alert-triangle', today: 'circle-dot', soon: 'clock' };
+
+function addStatusIcon(el, urgency) {
+  const icon = URGENCY_ICON[urgency];
+  if (!icon || !document.body.classList.contains('hc-status-symbols')) return;
+  const span = createSpan({ cls: 'hc-status-icon' });
+  setIcon(span, icon);
+  el.prepend(span);
+}
+
+// Today overview rows: with Status symbols on, the urgency shape replaces the
+// round dot (so it can't collide with the e-ink ring on .hc-today-dot). Items
+// more than a week out have no symbol and keep the dot.
+function addTodayMarker(row, info) {
+  const icon = info && URGENCY_ICON[info.urgency];
+  if (icon && document.body.classList.contains('hc-status-symbols')) {
+    const span = row.createSpan({ cls: 'hc-today-icon' });
+    setIcon(span, icon);
+    span.style.color = info.color;
+    return;
+  }
+  row.createDiv('hc-today-dot').style.background = info ? info.color : '#999';
+}
+
 function accentText(color) {
   if (isDarkTheme()) return color.accentDark || color.accent;
   return isEink() ? (color.accentEink || color.accent) : color.accent;
@@ -5534,7 +5561,10 @@ class HoldCoursePlugin extends Plugin {
   }
 
   applyEinkClass() {
-    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+    for (const doc of this._hcDocs()) {
+      doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+      doc.body.classList.toggle('hc-status-symbols', !!this.data.settings.statusSymbols);
+    }
   }
 
   // 1.17.1: Obsidian 1.16.0's native interface on phones draws Settings and
@@ -7962,6 +7992,18 @@ class HoldCourseSettingTab extends PluginSettingTab {
           this.plugin.refreshMainView();
         }));
 
+    new Setting(containerEl)
+      .setName('Status symbols')
+      .setDesc('Show a symbol next to due-date notes and in the Today overview rows: triangle for overdue, dotted circle for due today, clock for coming up. Works without colour, so it helps on e-ink and grayscale screens. Independent of Grayscale display mode.')
+      .addToggle((toggle) => toggle
+        .setValue(!!this.plugin.data.settings.statusSymbols)
+        .onChange(async (value) => {
+          this.plugin.data.settings.statusSymbols = value;
+          this.plugin.applyEinkClass();
+          await this.plugin.save();
+          this.plugin.refreshMainView();
+        }));
+
     // #13: replaces the flat 1.1em guess from #4 with an actual adjustable
     // range — that flat bump was hard to judge by eye, either barely
     // noticeable or too much, with no room to tune it. Chromium-only (zoom):
@@ -9703,13 +9745,12 @@ class HoldCourseView extends ItemView {
     // Overdue — only rendered when something is actually overdue
     if (overdue.length) {
       const overdueCol = strip.createDiv('hc-today-col');
-      overdueCol.createDiv({ cls: 'hc-today-label hc-today-label--overdue', text: 'Overdue' });
+      addStatusIcon(overdueCol.createDiv({ cls: 'hc-today-label hc-today-label--overdue', text: 'Overdue' }), 'overdue');
       const shown = overdue.slice(0, 5);
       for (const a of shown) {
         const info = getDueInfo(a.dueDate);
         const row = overdueCol.createDiv('hc-today-row');
-        const dot = row.createDiv('hc-today-dot');
-        dot.style.background = info ? info.color : '#999';
+        addTodayMarker(row, info);
         row.createSpan({ cls: 'hc-today-title', text: a.title });
         const dateEl = row.createSpan({ cls: 'hc-today-date', text: formatDate(a.dueDate) });
         if (info) dateEl.style.color = info.color;
@@ -9727,8 +9768,7 @@ class HoldCourseView extends ItemView {
       for (const a of dueToday) {
         const info = getDueInfo(a.dueDate);
         const row = leftCol.createDiv('hc-today-row');
-        const dot = row.createDiv('hc-today-dot');
-        dot.style.background = info ? info.color : '#999';
+        addTodayMarker(row, info);
         row.createSpan({ cls: 'hc-today-title', text: a.title });
       }
     } else {
@@ -9743,8 +9783,7 @@ class HoldCourseView extends ItemView {
       for (const a of comingUp) {
         const info = getDueInfo(a.dueDate);
         const row = rightCol.createDiv('hc-today-row');
-        const dot = row.createDiv('hc-today-dot');
-        dot.style.background = info ? info.color : '#999';
+        addTodayMarker(row, info);
         row.createSpan({ cls: 'hc-today-title', text: a.title });
         const dateEl = row.createSpan({ cls: 'hc-today-date', text: formatDate(a.dueDate) });
         if (info) dateEl.style.color = info.color;
@@ -10653,9 +10692,11 @@ class HoldCourseView extends ItemView {
         if ((info?.urgency === 'overdue' || info?.urgency === 'today') && !isDoneLike(a.status)) {
           dueDate.style.color = dueRed(false);
           if (info.urgency === 'overdue') {
-            dueEl.createDiv({ cls: 'hc-lecture-assign-overdue', text: 'Overdue' });
+            addStatusIcon(dueEl.createDiv({ cls: 'hc-lecture-assign-overdue', text: 'Overdue' }), 'overdue');
           }
         }
+        // Today/soon have no text label here, so the shape goes on the date itself.
+        if ((info?.urgency === 'today' || info?.urgency === 'soon') && !isDoneLike(a.status)) addStatusIcon(dueDate, info.urgency);
       }
     }
   }
@@ -10861,9 +10902,9 @@ class HoldCourseView extends ItemView {
       if (!isDone) {
         dateEl.style.color = info.color;
         if (info.urgency === 'overdue') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }).style.color = info.color;
+          { const n = right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }); n.style.color = info.color; addStatusIcon(n, info.urgency); }
         } else if (info.urgency !== 'upcoming') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: info.note }).style.color = info.color;
+          { const n = right.createDiv({ cls: 'hc-assign-due-note', text: info.note }); n.style.color = info.color; addStatusIcon(n, info.urgency); }
         } else {
           right.createDiv({ cls: 'hc-assign-due-note', text: info.note });
         }
@@ -11074,9 +11115,9 @@ class HoldCourseView extends ItemView {
       if (!isDone) {
         dateEl.style.color = info.color;
         if (info.urgency === 'overdue') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }).style.color = info.color;
+          { const n = right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }); n.style.color = info.color; addStatusIcon(n, info.urgency); }
         } else if (info.urgency !== 'upcoming') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: info.note }).style.color = info.color;
+          { const n = right.createDiv({ cls: 'hc-assign-due-note', text: info.note }); n.style.color = info.color; addStatusIcon(n, info.urgency); }
         } else {
           right.createDiv({ cls: 'hc-assign-due-note', text: info.note });
         }
@@ -11190,6 +11231,7 @@ class HoldCourseView extends ItemView {
       if (info && info.urgency !== 'upcoming' && !isDoneLike(assignment.status)) {
         const chip = dueRow.createSpan({ cls: 'hc-assign-detail-due-chip', text: info.note });
         chip.style.color = info.color;
+        addStatusIcon(chip, info.urgency);
       }
     }
 
@@ -12556,8 +12598,9 @@ class HoldCourseView extends ItemView {
         if (!isDoneLike(a.status) && !a.classInactive) {
           dateEl.style.color = info.color;
           if (info.urgency !== 'upcoming') {
-            dueCell.createDiv({ cls: 'hc-atable-due-note', text: info.urgency === 'overdue' ? 'Overdue' : info.note })
-              .style.color = info.color;
+            const note = dueCell.createDiv({ cls: 'hc-atable-due-note', text: info.urgency === 'overdue' ? 'Overdue' : info.note });
+            note.style.color = info.color;
+            addStatusIcon(note, info.urgency);
           }
         }
       } else {
