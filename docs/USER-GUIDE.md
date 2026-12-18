@@ -921,6 +921,8 @@ This works on desktop and Android. It has no effect on iOS, which doesn't suppor
 
 **Dim finished classes and groups** — on by default. Fades the Overview cards of completed or dropped classes and ended groups. Their status tag shows either way.
 
+**Show icons on assignment types** — off by default. Shows an icon instead of the type name on assignment pills, and instead of the kind word for lectures, exams and meetings in the Today sidebar, the calendar popover and search. On a lecture row, the assignment count becomes icon plus number. Your own assignment types get a tag icon; under **Assignment types** in settings, each type has a field for another [Lucide](https://lucide.dev) icon name.
+
 **Open Today when Obsidian starts** — on by default. Turn it off to open the [Today sidebar](#hc-today-sidebar) only when you ask for it.
 
 ### Coursework
