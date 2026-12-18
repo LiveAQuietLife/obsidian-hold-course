@@ -5524,6 +5524,8 @@ class HoldCoursePlugin extends Plugin {
   }
 
   onunload() {
+    // Stops any api.experimental.update() still waiting (see _experimentalUpdate).
+    this._unloaded = true;
     window.clearTimeout(this._recheckTimer);
     clearTimeout(this._calTimer);
     clearTimeout(this._taskTimer);
@@ -5619,11 +5621,17 @@ class HoldCoursePlugin extends Plugin {
   // edit silently. So the user's edit lands first, this change goes on top.
   // Calls run one at a time. No timeout: it stays pending while a modal is open.
   // (review of #24)
+  // If Hold Course is turned off or updated while a call waits, the call
+  // rejects instead: this copy's data is stale by then, and saving it would
+  // overwrite whatever the new copy has saved since. (LiveAQuietLife, 2026-12-17)
   _experimentalUpdate(mutate) {
     if (typeof mutate !== 'function') return Promise.reject(new Error('Hold Course API: update() takes a function'));
+    const gone = () => new Error('Hold Course API: Hold Course was unloaded; nothing was changed');
     const run = async () => {
+      if (this._unloaded) throw gone();
       while (this._reloadBlocked() || this._reloading || this._saving > 0) {
         await new Promise(r => window.setTimeout(r, 500));
+        if (this._unloaded) throw gone();
       }
       return this._experimentalApply(mutate);
     };
