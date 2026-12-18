@@ -8696,6 +8696,8 @@ class HoldCourseView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
+    // Lets Obsidian's back/forward arrows and hotkeys move through screens.
+    this.navigation = true;
     this.screen = 'dashboard';
     this.currentClassId = null;
     this.currentLectureId = null;
@@ -8787,7 +8789,102 @@ class HoldCourseView extends ItemView {
     this.globalAssignFilterClassId = this.libraryFilterClassId = this.calFilterClassId = null;
   }
 
+  // ─── Obsidian view history ─────────────────────────────────────────────────
+
+  _snapshot() {
+    return {
+      screen: this.screen, classId: this.currentClassId, lectureId: this.currentLectureId,
+      assignmentId: this.currentAssignmentId, examId: this.currentExamId,
+      resourceId: this.currentResourceId, groupId: this.currentGroupId,
+      tab: this.currentTab, viewedSemesterId: this.viewedSemesterId,
+      assignmentOrigin: this.assignmentOrigin, groupOrigin: this.groupOrigin, listSeq: this.listSeq,
+    };
+  }
+
+  getState() { return this._snapshot(); }
+
+  // Back/forward and restart. Applies the state without navigate(), which
+  // would record a new entry and drop the forward history.
+  async setState(state) {
+    if (!state || !state.screen) return;
+    // Notes save on blur, and a hotkey or swipe doesn't move focus first.
+    const focused = (this.contentEl.ownerDocument || document).activeElement;
+    if (focused && this.contentEl.contains(focused)) focused.blur();
+    if (state.classId !== this.currentClassId) this.libraryFilterClassId = this.classAssignFilterType = null;
+    this.screen = state.screen;
+    this.currentClassId = state.classId;
+    this.currentLectureId = state.lectureId;
+    this.currentAssignmentId = state.assignmentId;
+    this.currentExamId = state.examId;
+    this.currentResourceId = state.resourceId;
+    this.currentGroupId = state.groupId;
+    this.currentTab = state.tab;
+    this.viewedSemesterId = state.viewedSemesterId;
+    this.assignmentOrigin = state.assignmentOrigin;
+    this.groupOrigin = state.groupOrigin;
+    this.listSeq = state.listSeq;
+    this.render();
+  }
+
+  // Scroll position: Obsidian restores this after setState().
+  getEphemeralState() {
+    const el = this.contentEl.querySelector('.hc-content');
+    return { scrollTop: el ? el.scrollTop : 0 };
+  }
+
+  setEphemeralState(state) {
+    const el = this.contentEl.querySelector('.hc-content');
+    if (el && state && typeof state.scrollTop === 'number') el.scrollTop = state.scrollTop;
+  }
+
+  // recordHistory, getHistoryState and history.backHistory are not in
+  // obsidian.d.ts, so both users of them feature-detect.
+  _recordHistory() {
+    const leaf = this.leaf;
+    if (leaf && typeof leaf.recordHistory === 'function' && typeof leaf.getHistoryState === 'function') {
+      leaf.recordHistory(leaf.getHistoryState());
+    }
+  }
+
+  // A detail screen's back button: goes back in history when there is an
+  // entry, labelled with where that lands; otherwise the old fixed target.
+  _bindBack(btn, label, fallback) {
+    const h = this.leaf && this.leaf.history;
+    const entry = h && typeof h.back === 'function' && h.backHistory && h.backHistory[h.backHistory.length - 1];
+    const state = entry && entry.state && entry.state.state;
+    btn.createSpan({ text: (state && this._screenLabel(state)) || label });
+    btn.addEventListener('click', () => (entry ? h.back() : fallback()));
+  }
+
+  _screenLabel(state) {
+    const names = { dashboard: 'Overview', assignments: 'All Assignments', calendar: 'Calendar', courses: 'Courses' };
+    if (names[state.screen]) return names[state.screen];
+    const sems = this.plugin.data.semesters || [];
+    const sem = sems.find(s => s.id === state.viewedSemesterId) || this.plugin.getCurrentSemester();
+    const cls = sem && sem.classes.find(c => c.id === state.classId);
+    if (!cls) return 'Back';
+    if (state.screen === 'class') return classLabel(cls);
+    if (state.screen === 'lecture') {
+      const num = getLecturesSorted(cls).findIndex(l => l.id === state.lectureId) + 1;
+      return num ? `Lecture ${num}` : classLabel(cls);
+    }
+    return 'Back';
+  }
+
+  // Stepping with prev/next replaces the current screen: no history entry.
+  _step(...args) {
+    this._noRecord = true;
+    this.navigate(...args);
+  }
+
   navigate(screen, classId = null, lectureId = null, assignmentId = null, examId = null, resourceId = null, semesterId = null, tab = null, groupId = null) {
+    // Recorded before anything changes: the entry is the screen being left.
+    // Not for a redirect from inside render() (that screen was never seen).
+    const moves = screen !== this.screen || classId !== this.currentClassId || lectureId !== this.currentLectureId
+      || assignmentId !== this.currentAssignmentId || examId !== this.currentExamId
+      || resourceId !== this.currentResourceId || groupId !== this.currentGroupId;
+    if (moves && !this._noRecord && !this._inRender) this._recordHistory();
+    this._noRecord = false;
     // #144: stepping with prev/next keeps the sequence; opening a row adopts
     // the list on display if it holds this kind of item; anything else
     // (calendar, Today, back buttons, links) starts without one.
@@ -8867,6 +8964,7 @@ class HoldCourseView extends ItemView {
   // prev/next click: same sequence, different item.
   _stepInSeq(seq, screen, item) {
     this._keepSeq = seq;
+    this._noRecord = true;
     if (screen === 'lecture') this.navigate('lecture', item.classId, item.id);
     else if (screen === 'exam') this.navigate('exam', item.classId, null, null, item.id);
     else this.navigate('assignment', item.classId, item.lectureId || null, item.id);
@@ -8994,6 +9092,12 @@ class HoldCourseView extends ItemView {
   // (status/sort/hide-done toggles) opt in. Filter changes deliberately do
   // not — a different set of items reads correctly from the top.
   render(preserveScroll = false) {
+    const outer = this._inRender;
+    this._inRender = true;
+    try { this._renderScreen(preserveScroll); } finally { this._inRender = outer; }
+  }
+
+  _renderScreen(preserveScroll) {
     const oldContent = preserveScroll ? this.contentEl.querySelector('.hc-content') : null;
     const savedScroll = oldContent ? oldContent.scrollTop : 0;
 
@@ -10091,7 +10195,7 @@ class HoldCourseView extends ItemView {
       const topbar = content.createDiv('hc-detail-topbar hc-class-topbar');
       const navEl = topbar.createDiv('hc-detail-nav');
       const go = (to) => {
-        if (to) this.navigate('class', to.id, null, null, null, null, this.viewedSemesterId, this.currentTab);
+        if (to) this._step('class', to.id, null, null, null, null, this.viewedSemesterId, this.currentTab);
       };
       const prevBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
       setIcon(prevBtn, 'chevron-left');
@@ -10514,8 +10618,7 @@ class HoldCourseView extends ItemView {
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
     const backIcon = backBtn.createSpan({ cls: 'hc-btn-icon' });
     setIcon(backIcon, 'arrow-left');
-    backBtn.createSpan({ text: classLabel(cls) });
-    backBtn.addEventListener('click', () => this.navigate('class', cls.id));
+    this._bindBack(backBtn, classLabel(cls), () => this.navigate('class', cls.id));
 
     const navEl = topbar.createDiv('hc-detail-nav');
     const lecNb = this._seqNeighbours('lecture', lec.id);
@@ -10527,14 +10630,14 @@ class HoldCourseView extends ItemView {
     setIcon(prevLecBtn, 'chevron-left');
     prevLecBtn.disabled = !prevLec;
     prevLecBtn.addEventListener('click', () => {
-      if (prevLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', prevLec) : this.navigate('lecture', cls.id, prevLec.id);
+      if (prevLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', prevLec) : this._step('lecture', cls.id, prevLec.id);
     });
     navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${idx + 1} / ${lecTotal}` });
     const nextLecBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextLecBtn, 'chevron-right');
     nextLecBtn.disabled = !nextLec;
     nextLecBtn.addEventListener('click', () => {
-      if (nextLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', nextLec) : this.navigate('lecture', cls.id, nextLec.id);
+      if (nextLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', nextLec) : this._step('lecture', cls.id, nextLec.id);
     });
 
     // Lecture label
@@ -11207,14 +11310,10 @@ class HoldCourseView extends ItemView {
     const srcLecId = origin.lectureId;
     const fromGlobal = origin.screen === 'assignments';
     const fromLecture = origin.screen === 'lecture' && !!srcLecId && cls.lectures.some(l => l.id === srcLecId);
-    if (fromGlobal) backBtn.createSpan({ text: 'All Assignments' });
-    else if (fromLecture) {
-      const srcLec = cls.lectures.find(l => l.id === srcLecId);
-      const srcSorted = getLecturesSorted(cls);
-      const srcNum = srcLec ? srcSorted.indexOf(srcLec) + 1 : '?';
-      backBtn.createSpan({ text: `Lecture ${srcNum}` });
-    } else backBtn.createSpan({ text: classLabel(cls) });
-    backBtn.addEventListener('click', () => {
+    let backLabel = classLabel(cls);
+    if (fromGlobal) backLabel = 'All Assignments';
+    else if (fromLecture) backLabel = `Lecture ${getLecturesSorted(cls).findIndex(l => l.id === srcLecId) + 1}`;
+    this._bindBack(backBtn, backLabel, () => {
       if (fromGlobal) {
         this.navigate('assignments');
       } else if (fromLecture) {
@@ -11233,7 +11332,7 @@ class HoldCourseView extends ItemView {
     prevAssignBtn.addEventListener('click', () => {
       if (!prevAssign) return;
       if (aNb) this._stepInSeq(aNb.seq, 'assignment', prevAssign);
-      else this.navigate('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
+      else this._step('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
     });
     assignNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: assignIdx >= 0 ? `${assignIdx + 1} / ${assignTotal}` : '' });
     const nextAssignBtn = assignNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
@@ -11242,7 +11341,7 @@ class HoldCourseView extends ItemView {
     nextAssignBtn.addEventListener('click', () => {
       if (!nextAssign) return;
       if (aNb) this._stepInSeq(aNb.seq, 'assignment', nextAssign);
-      else this.navigate('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
+      else this._step('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
     });
 
     // Type pill + title
@@ -11840,8 +11939,7 @@ class HoldCourseView extends ItemView {
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
     const backIcon = backBtn.createSpan({ cls: 'hc-btn-icon' });
     setIcon(backIcon, 'arrow-left');
-    backBtn.createSpan({ text: classLabel(cls) });
-    backBtn.addEventListener('click', () => {
+    this._bindBack(backBtn, classLabel(cls), () => {
       this.currentTab = 'Exams';
       this.navigate('class', cls.id);
     });
@@ -11853,7 +11951,7 @@ class HoldCourseView extends ItemView {
     prevExamBtn.addEventListener('click', () => {
       if (!prevExam) return;
       if (eNb) this._stepInSeq(eNb.seq, 'exam', prevExam);
-      else this.navigate('exam', cls.id, null, null, prevExam.id);
+      else this._step('exam', cls.id, null, null, prevExam.id);
     });
     examNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: examIdx >= 0 ? `${examIdx + 1} / ${examTotal}` : '' });
     const nextExamBtn = examNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
@@ -11862,7 +11960,7 @@ class HoldCourseView extends ItemView {
     nextExamBtn.addEventListener('click', () => {
       if (!nextExam) return;
       if (eNb) this._stepInSeq(eNb.seq, 'exam', nextExam);
-      else this.navigate('exam', cls.id, null, null, nextExam.id);
+      else this._step('exam', cls.id, null, null, nextExam.id);
     });
 
     // Title
@@ -12106,8 +12204,7 @@ class HoldCourseView extends ItemView {
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
     const backIcon = backBtn.createSpan({ cls: 'hc-btn-icon' });
     setIcon(backIcon, 'arrow-left');
-    backBtn.createSpan({ text: classLabel(cls) });
-    backBtn.addEventListener('click', () => {
+    this._bindBack(backBtn, classLabel(cls), () => {
       this.currentTab = 'Library';
       this.navigate('class', cls.id);
     });
@@ -12126,14 +12223,14 @@ class HoldCourseView extends ItemView {
       setIcon(prevBtn, 'chevron-left');
       prevBtn.disabled = !prevRes;
       prevBtn.addEventListener('click', () => {
-        if (prevRes) this.navigate('resource', cls.id, null, null, null, prevRes.id);
+        if (prevRes) this._step('resource', cls.id, null, null, null, prevRes.id);
       });
       navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${ri + 1} / ${order.length}` });
       const nextBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
       setIcon(nextBtn, 'chevron-right');
       nextBtn.disabled = !nextRes;
       nextBtn.addEventListener('click', () => {
-        if (nextRes) this.navigate('resource', cls.id, null, null, null, nextRes.id);
+        if (nextRes) this._step('resource', cls.id, null, null, null, nextRes.id);
       });
     }
 
