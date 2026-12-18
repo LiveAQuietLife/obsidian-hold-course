@@ -40,6 +40,7 @@ Everything Hold Course does, section by section. New to Hold Course? The [README
 - [For Teachers](#for-teachers)
 - [Mobile](#mobile)
 - [Data Storage](#data-storage)
+- [Experimental API](#experimental-api)
 
 ---
 
@@ -1002,6 +1003,15 @@ The **Export Hold Course data snapshot** command copies `data.json` to a timesta
 The snapshot stays in the plugin folder, which Obsidian keeps out of sight. For a copy you can see and move, use **Export backup** (see [Export](#export)): it writes the same data to a dated JSON file in your export folder, which **Restore…** can read back.
 
 Two things are kept on each device instead of in `data.json`: which [reminders](#reminders) that device has shown, and which [heavy weeks](#heavy-weeks) you've clicked **Got it** on. They don't sync and aren't in backups.
+
+## Experimental API
+
+**Experimental: may change or be removed in any release.** For companion plugins that sync into Hold Course, `app.plugins.plugins['hold-course'].api.experimental` has:
+
+- `version`: a number that goes up when `update()` changes in a way that breaks callers. Check it before relying on the rest.
+- `await update(mutate)`: `mutate` gets a copy of the data and edits it in place. It must be synchronous. Hold Course swaps the copy in, saves once, and repaints once, and only if something changed. Resolves to what `mutate` returned. If saving fails, the change is rolled back and `update()` throws. While the user has a dialog open or is typing in Hold Course, the call waits and runs afterwards; calls run one at a time. If Hold Course is turned off or updated while a call waits, it throws and nothing is changed.
+
+Hold Course checks that `semesters` is still a list and fills in missing defaults afterwards. What a caller changes is the caller's own responsibility.
 
 ---
 
