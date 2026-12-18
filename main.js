@@ -5643,12 +5643,14 @@ class HoldCoursePlugin extends Plugin {
     if (this.data.settings.uiScale === undefined) this.data.settings.uiScale = 100;
     // Additive migrations: only ever write keys that were absent.
     let changed = this._migrateSemesters();
-    // 1.18.0: einkMode moved out of data.json to this device's local storage.
-    // The first device to load keeps its old value; the key is then dropped.
-    if ('einkMode' in this.data.settings) {
-      if (this._einkStored() === null) this.setEinkMode(this.data.settings.einkMode === true);
-      delete this.data.settings.einkMode;
-      changed = true;
+    // 1.19.0: einkMode moved out of data.json to this device's local storage.
+    // Each device copies the old value once, the first time it runs this
+    // version. The key itself stays in data.json for now: an older Hold Course
+    // on another device still reads it, and deleting it would turn grayscale
+    // off there until that device updates. Remove it in a later release.
+    // (LiveAQuietLife, 2026-12-17)
+    if ('einkMode' in this.data.settings && this._einkStored() === null) {
+      this.setEinkMode(this.data.settings.einkMode === true);
     }
     if (this._migrateDataVersion()) changed = true;
     const renames = this._migrateTypeClashes();
