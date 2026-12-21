@@ -2665,13 +2665,18 @@ function isDarkTheme() {
 // CSS only lifts --text-muted/--text-faint; colored text is set inline from
 // here and needs its own branch.
 //
-// Grayscale mode swaps every class/type color for a true neutral gray
-// (R=G=B, `accentEink`/`colorEink` for light themes, `accentDarkEink`/
+// Before #22, only colors under 4.5:1 got an `*Eink` shade (amber accent 3.72
+// on white; Writing/Project/Discussion pills 3.69/4.26/4.32 on their own bg),
+// same hue so color e-ink screens kept the cue. (LiveAQuietLife, 2026-10-09)
+//
+// #22 (fastermadman): grayscale mode swaps every class/type color for a
+// true neutral gray (R=G=B, `accentEink`/`colorEink` for light themes, `accentDarkEink`/
 // `colorDarkEink` for dark). A hue converts to gray unpredictably depending on
 // the panel's own color filter, so neutral steps are the safe choice on both
 // grayscale and color e-ink. Light grays sit between luminance 0.03 and 0.15
 // so the badge text clears 4.5:1 on its own light bg; dark grays clear 4.5:1
-// on #1e1e1e. Normal mode is unchanged.
+// on #1e1e1e. Normal mode is unchanged. Due dates: see paintDue().
+// (LiveAQuietLife, 2026-12-21)
 function isEink() {
   return document.body.classList.contains('hc-eink');
 }
@@ -2713,6 +2718,18 @@ function dueRed(onPill) {
   return onPill ? '#1A1A1A' : 'var(--text-normal)';
 }
 
+// Due-date text. Grayscale mode has no red/amber, so overdue and today are
+// bold to stand out on any panel, and "soon" stays at full text color (fainter
+// is harder to read on e-ink). (LiveAQuietLife, 2026-12-21)
+function dueBold(urgency) {
+  return isEink() && (urgency === 'overdue' || urgency === 'today');
+}
+
+function paintDue(el, info) {
+  el.style.color = info.color;
+  if (dueBold(info.urgency)) el.style.fontWeight = '700';
+}
+
 function getTodayISO() {
   const d = new Date();
   return makeISO(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -2748,7 +2765,7 @@ function getDueInfo(isoDate) {
   const diff = getDaysUntil(isoDate);
   if (diff === null) return null;
   const dateStr = formatDate(isoDate);
-  const amber     = isEink() ? 'color-mix(in srgb, var(--text-normal) 75%, transparent)' : (isDarkTheme() ? '#E5A34F' : '#BA7517');
+  const amber     = isEink() ? 'var(--text-normal)' : (isDarkTheme() ? '#E5A34F' : '#BA7517');
   const amberNote = isEink() ? amber : (isDarkTheme() ? '#E5A34F' : '#854F0B');
   const red       = dueRed(false);
   const redNote   = isEink() ? red : '#A32D2D';
@@ -9808,7 +9825,7 @@ class HoldCourseView extends ItemView {
         dot.style.background = info ? info.color : '#999';
         row.createSpan({ cls: 'hc-today-title', text: a.title });
         const dateEl = row.createSpan({ cls: 'hc-today-date', text: formatDate(a.dueDate) });
-        if (info) dateEl.style.color = info.color;
+        if (info) paintDue(dateEl, info);
       }
       if (overdue.length > shown.length) {
         const moreRow = overdueCol.createDiv('hc-today-row hc-today-empty');
@@ -9843,7 +9860,7 @@ class HoldCourseView extends ItemView {
         dot.style.background = info ? info.color : '#999';
         row.createSpan({ cls: 'hc-today-title', text: a.title });
         const dateEl = row.createSpan({ cls: 'hc-today-date', text: formatDate(a.dueDate) });
-        if (info) dateEl.style.color = info.color;
+        if (info) paintDue(dateEl, info);
       }
     } else {
       const emptyRow = rightCol.createDiv('hc-today-row hc-today-empty');
@@ -10034,7 +10051,7 @@ class HoldCourseView extends ItemView {
       renderTermWindowFlag(nextTitleRow, next.dueDate, cls, isDoneLike(next.status));
       if (info) {
         const dueEl = nextBlock.createDiv({ cls: 'hc-class-next-due', text: info.label });
-        dueEl.style.color = info.color;
+        paintDue(dueEl, info);
       }
       nextBlock.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -10748,6 +10765,7 @@ class HoldCourseView extends ItemView {
         const dueDate = dueEl.createDiv({ cls: 'hc-lecture-assign-due-date', text: formatDate(a.dueDate) });
         if ((info?.urgency === 'overdue' || info?.urgency === 'today') && !isDoneLike(a.status)) {
           dueDate.style.color = dueRed(false);
+          if (dueBold(info.urgency)) dueDate.style.fontWeight = '700';
           if (info.urgency === 'overdue') {
             dueEl.createDiv({ cls: 'hc-lecture-assign-overdue', text: 'Overdue' });
           }
@@ -10955,11 +10973,11 @@ class HoldCourseView extends ItemView {
       right.createDiv({ cls: 'hc-assign-due-label', text: 'Due' });
       const dateEl = right.createDiv({ cls: 'hc-assign-due-date', text: formatDate(assignment.dueDate) });
       if (!isDone) {
-        dateEl.style.color = info.color;
+        paintDue(dateEl, info);
         if (info.urgency === 'overdue') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }).style.color = info.color;
+          paintDue(right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }), info);
         } else if (info.urgency !== 'upcoming') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: info.note }).style.color = info.color;
+          paintDue(right.createDiv({ cls: 'hc-assign-due-note', text: info.note }), info);
         } else {
           right.createDiv({ cls: 'hc-assign-due-note', text: info.note });
         }
@@ -11168,11 +11186,11 @@ class HoldCourseView extends ItemView {
       right.createDiv({ cls: 'hc-assign-due-label', text: 'Due' });
       const dateEl = right.createDiv({ cls: 'hc-assign-due-date', text: formatDate(assignment.dueDate) });
       if (!isDone) {
-        dateEl.style.color = info.color;
+        paintDue(dateEl, info);
         if (info.urgency === 'overdue') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }).style.color = info.color;
+          paintDue(right.createDiv({ cls: 'hc-assign-due-note', text: 'Overdue' }), info);
         } else if (info.urgency !== 'upcoming') {
-          right.createDiv({ cls: 'hc-assign-due-note', text: info.note }).style.color = info.color;
+          paintDue(right.createDiv({ cls: 'hc-assign-due-note', text: info.note }), info);
         } else {
           right.createDiv({ cls: 'hc-assign-due-note', text: info.note });
         }
@@ -11285,7 +11303,7 @@ class HoldCourseView extends ItemView {
       dueRow.createSpan({ text: `Due ${formatDateLong(assignment.dueDate)}${dueAt}` });
       if (info && info.urgency !== 'upcoming' && !isDoneLike(assignment.status)) {
         const chip = dueRow.createSpan({ cls: 'hc-assign-detail-due-chip', text: info.note });
-        chip.style.color = info.color;
+        paintDue(chip, info);
       }
     }
 
@@ -12650,10 +12668,9 @@ class HoldCourseView extends ItemView {
       if (info) {
         const dateEl = dueCell.createDiv({ cls: 'hc-atable-due', text: formatDate(a.dueDate) });
         if (!isDoneLike(a.status) && !a.classInactive) {
-          dateEl.style.color = info.color;
+          paintDue(dateEl, info);
           if (info.urgency !== 'upcoming') {
-            dueCell.createDiv({ cls: 'hc-atable-due-note', text: info.urgency === 'overdue' ? 'Overdue' : info.note })
-              .style.color = info.color;
+            paintDue(dueCell.createDiv({ cls: 'hc-atable-due-note', text: info.urgency === 'overdue' ? 'Overdue' : info.note }), info);
           }
         }
       } else {
@@ -13288,6 +13305,7 @@ class HoldCourseView extends ItemView {
         } else {
           pill.style.background = style.bg;
           pill.style.color = overdue ? dueRed(true) : style.color;
+          if (overdue && dueBold('overdue')) pill.style.fontWeight = '700';
         }
         pill.setText(calItemDisplayTitle(item));
       }
@@ -13342,6 +13360,7 @@ class HoldCourseView extends ItemView {
         } else {
           pill.style.background = style.bg;
           pill.style.color = overdue ? dueRed(true) : style.color;
+          if (overdue && dueBold('overdue')) pill.style.fontWeight = '700';
         }
         pill.setText(calItemDisplayTitle(item));
       }
