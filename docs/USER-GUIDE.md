@@ -911,7 +911,7 @@ Hold Course's settings are under *Settings > Community plugins > Hold Course*, o
 
 ### Display
 
-**Grayscale display mode** — increases text contrast and size for e-ink displays (such as Boox tablets) or a phone or tablet set to grayscale, both of which wash out low-contrast text. Colored text — overdue dates, class names, assignment type labels — switches to darker shades of the same colors. Off by default; it isn't detected automatically, since the CSS feature meant to detect e-ink displays isn't implemented in the browser engine Obsidian uses.
+**Grayscale display mode** — increases text contrast and size for e-ink displays (such as Boox tablets) or a phone or tablet set to grayscale, both of which wash out low-contrast text. Class and assignment type colors become shades of gray, spaced so neighboring classes stay apart; on a 16-level panel some classes may still look alike, so tell them apart by their codes. Due dates lose their red and amber: overdue and today are bold, and the next week's dates are in full text color. Each device keeps its own setting, so turning it on for an e-ink tablet leaves your other devices in color. Off by default; it isn't detected automatically, since the CSS feature meant to detect e-ink displays isn't implemented in the browser engine Obsidian uses.
 
 **Interface scale** — a slider from 90% to 150%, in 10% steps. Desktop and mobile each keep their own scale. It scales the whole interface together — text, icons, and spacing — rather than just enlarging the type, which is what makes it useful on an e-ink tablet or in a narrow pane. Above 100% some control rows scroll sideways rather than shrink, so everything stays reachable instead of clipped. On a phone, rows of buttons wrap onto a second line instead.
 
@@ -1002,7 +1002,7 @@ The **Export Hold Course data snapshot** command copies `data.json` to a timesta
 
 The snapshot stays in the plugin folder, which Obsidian keeps out of sight. For a copy you can see and move, use **Export backup** (see [Export](#export)): it writes the same data to a dated JSON file in your export folder, which **Restore…** can read back.
 
-Two things are kept on each device instead of in `data.json`: which [reminders](#reminders) that device has shown, and which [heavy weeks](#heavy-weeks) you've clicked **Got it** on. They don't sync and aren't in backups.
+Three things are kept on each device instead of in `data.json`: which [reminders](#reminders) that device has shown, which [heavy weeks](#heavy-weeks) you've clicked **Got it** on, and whether [Grayscale display mode](#display) is on. They don't sync and aren't in backups.
 
 ## Experimental API
 
