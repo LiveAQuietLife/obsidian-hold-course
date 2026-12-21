@@ -1,4 +1,4 @@
-/* --- Hold Course --- v1.17.1 */
+/* --- Hold Course --- v1.18.0 */
 'use strict';
 
 const {
@@ -13,6 +13,9 @@ const {
   FuzzySuggestModal,
   AbstractInputSuggest,
   MarkdownRenderChild,
+  SuggestModal,
+  prepareSimpleSearch,
+  renderMatches,
   Platform,
 } = require('obsidian');
 
@@ -180,6 +183,16 @@ function findResourceMatch(resources, title, author) {
   return possible;
 }
 
+// A list marker at the start of a pasted line: "1." "12)" "-" "*" "•" and the
+// like, as lists copied from YouTube, an LMS page or a document come. Used by
+// all three bulk adds, so the preview already shows clean titles. A number
+// needs "." or ")" and no digit right after, and three digits at most, so
+// "1 Corinthians", "3.2 Exercises" and "2001. A Space Odyssey" are kept whole.
+// "-" and "*" need a space after them, so "-ism" isn't touched.
+function stripListMarker(line) {
+  return line.replace(/^\s*(?:[-*]\s+|[•▪◦·‣]\s*|\d{1,3}[.)](?!\d)\s*)/, '');
+}
+
 // Bulk add paste → { rows: [{ title, author }] }. One resource per line.
 // Bullets and numbering are stripped. A tab splits title from author (two
 // spreadsheet columns); otherwise the LAST lowercase " by " does, so "How to
@@ -189,7 +202,7 @@ function parseBulkResources(text) {
   const rows = [];
   for (const raw of (text || '').split(/\r?\n/)) {
     let line = raw.replace(/ /g, ' ').trim();
-    line = line.replace(/^(?:[-*•▪◦·‣]|\d+[.)])\s*/, '').trim();
+    line = stripListMarker(line).trim();
     if (!line) continue;
     let title = line, author = '';
     if (line.includes('\t')) {
@@ -481,6 +494,59 @@ function forEachAssignment(semesters, fn) {
   }
 }
 
+// ─── Search (1.18.0) ──────────────────────────────────────────────────────────
+// Everything the Search box can find, by title: classes, lectures,
+// assignments, exams, Library resources in every semester that isn't
+// removed, plus groups. The semester passed as currentSemId (the one being
+// viewed) is listed first and its items marked current, so they rank first;
+// groups live outside semesters and count as current. Each item carries what
+// opening it needs: kind, sem, cls, and the item itself.
+function buildSearchItems(data, currentSemId) {
+  const items = [];
+  const sems = ((data && data.semesters) || []).filter(s => !isSemesterRemoved(s));
+  const ordered = [...sems.filter(s => s.id === currentSemId), ...sems.filter(s => s.id !== currentSemId)];
+  for (const sem of ordered) {
+    const current = sem.id === currentSemId;
+    const add = (kind, title, extra) => {
+      const t = String(title || '').trim();
+      if (t) items.push({ kind, title: t, sem, current, ...extra });
+    };
+    for (const cls of (sem.classes || [])) {
+      // The professor counts for the class and its lectures (user, 2026-12-10).
+      const prof = String(cls.professorName || '').trim();
+      add('class', classFullName(cls), { cls, prof });
+      for (const lec of (cls.lectures || [])) add('lecture', lec.title, { cls, lec, prof, date: lec.date || '' });
+      for (const exam of (cls.exams || [])) add('exam', exam.title || exam.type || 'Exam', { cls, exam, date: exam.dueDate || '' });
+    }
+    forEachAssignment([sem], (a, cls, lec) => add('assignment', a.title, { cls, lec: lec || null, assignment: a, date: a.dueDate || '' }));
+    // A resource opens under a class: its first class, else the semester's
+    // first. With no classes at all there's nowhere to show it.
+    for (const res of (sem.resources || [])) {
+      const classes = sem.classes || [];
+      const cls = classes.find(c => (res.classIds || []).includes(c.id)) || classes[0];
+      if (cls) add('resource', res.author ? `${res.title} — ${res.author}` : res.title, { cls, resource: res });
+    }
+  }
+  for (const group of ((data && data.groups) || [])) {
+    const t = String(group.name || '').trim();
+    if (t) items.push({ kind: 'group', title: t, sem: null, current: true, group });
+  }
+  return items;
+}
+
+// The small line under a result: what it is, its class, its semester, and a
+// date when it has one.
+function searchItemMeta(item) {
+  const kindLabel = { class: 'Class', lecture: 'Lecture', exam: 'Exam', resource: 'Library', group: 'Group' }[item.kind]
+    || (item.assignment && item.assignment.type) || 'Assignment';
+  const parts = [kindLabel];
+  if (item.cls && item.kind !== 'class' && item.kind !== 'resource') parts.push(classLabel(item.cls));
+  if (item.prof) parts.push(item.prof);
+  if (item.sem) parts.push(item.sem.name);
+  if (item.date) parts.push(formatDate(item.date));
+  return parts.join(' · ');
+}
+
 // ─── The saved-meeting walker (Principle 3) ──────────────────────────────────
 // #75: a group keeps what's saved on a meeting (note, topic, extra, skipped)
 // in group.meetings, keyed by date. One way to walk them: fn(meeting, dateISO),
@@ -758,7 +824,7 @@ function backupNotePaths(data) {
   for (const sem of ((data && data.semesters) || [])) {
     for (const cls of (sem.classes || [])) {
       add(cls.syllabusNote);
-      for (const lec of (cls.lectures || [])) add(lec.vaultLink);
+      for (const lec of (cls.lectures || [])) lectureNotePaths(lec).forEach(add);
     }
     for (const r of (sem.resources || [])) add(r.vaultLink);
   }
@@ -1187,7 +1253,7 @@ function matchVaultTaskClass(task, classes, opts) {
     if (f && path.startsWith(f + '/')) return true;
     if (String(c.syllabusNote || '').trim() === path) return true;
     let linked = false;
-    for (const lec of (c.lectures || [])) if (String(lec.vaultLink || '').trim() === path) linked = true;
+    for (const lec of (c.lectures || [])) if (lectureNotePaths(lec).includes(path)) linked = true;
     forEachClassAssignment(c, a => { if (String(a.linkedNote || '').trim() === path) linked = true; });
     return linked;
   });
@@ -1733,7 +1799,8 @@ function syllabusMarkdown(cls, sem, opts) {
   };
   const lectureBlock = (e, day) => {
     L.push(`**${day ? day + ' — ' : ''}${lecLine(e)}**  `);
-    if (opts.noteTitles && noteLink(e.item.vaultLink)) L.push(`Notes: ${noteLink(e.item.vaultLink)}  `);
+    const links = opts.noteTitles ? lectureNotePaths(e.item).map(noteLink).filter(Boolean) : [];
+    if (links.length) L.push(`Notes: ${links.join(' · ')}  `);
     if (opts.keyConcepts) L.push(...textLines(e.item.notes, ''));
   };
   const itemLines = e => {
@@ -2018,6 +2085,16 @@ function fillNoteName(pattern, tokens, allowed = NOTE_TOKENS) {
 // A linked note that isn't in the vault. The one wording (Principle 4).
 function missingNoteText(path) {
   return `Note missing: ${String(path || '').trim().split('/').pop()}`;
+}
+
+// 1.18.0: a lecture can have up to three notes, all under Lecture Notes.
+// vaultLink is the first (the one it always had); vaultLink2 and vaultLink3
+// are the two added fields. Anything that reads a lecture's notes goes
+// through these, so rename following, missing-note flags, Copy class,
+// backups, task import and the syllabus all see every one.
+const LECTURE_NOTE_KEYS = ['vaultLink', 'vaultLink2', 'vaultLink3'];
+function lectureNotePaths(lec) {
+  return LECTURE_NOTE_KEYS.map(k => String((lec && lec[k]) || '').trim()).filter(Boolean);
 }
 
 // {{title}}-style fills in a template note. Everything else (Templater's
@@ -3042,6 +3119,47 @@ function getReadingPaceRank(assignment) {
   return s.perDay;
 }
 
+// Reading time for a lecture's readings (Discussion #20 follow-up,
+// 2026-12-06): the lecture page's "~1 h 5 min of reading · ~40 min left".
+// Counts readings with a linked Markdown note: one tracked by words uses its
+// logged progress; one with no pace setup counts whole until it's done.
+// Readings tracked in pages, and PDFs or other files, can't be timed and are
+// left out. null when nothing can be timed.
+function getLectureReadingTime(lec) {
+  let words = 0, wordsLeft = 0, timed = 0, pending = false;
+  for (const a of (lec.assignments || [])) {
+    if (a.type !== 'Reading' || !a.linkedNote) continue;
+    const rp = a.readingPace;
+    if (rp && rp.unit !== 'words') continue;
+    const m = HC.measure ? HC.measure.peek(a.linkedNote) : { status: 'missing' };
+    if (m.status === 'pending') { pending = true; continue; }
+    if (m.status !== 'ok' || !m.words) continue;
+    timed++;
+    words += m.words;
+    if (isDoneLike(a.status)) continue;
+    const read = rp ? resolveWordsRead(rp, m).read : 0;
+    wordsLeft += Math.max(0, m.words - read);
+  }
+  if (!timed) return pending ? { pending: true, timed: 0 } : null;
+  const wpm = getWordsPerMinute();
+  return { total: Math.ceil(words / wpm), left: Math.ceil(wordsLeft / wpm), timed, pending, wpm };
+}
+
+// The line itself: { text, tooltip } or null.
+function getLectureReadingTimeLine(lec) {
+  const r = getLectureReadingTime(lec);
+  if (!r) return null;
+  if (!r.timed) return { text: 'Counting words…', tooltip: null };
+  const total = `~${formatMinutes(r.total)} of reading`;
+  const text = r.left >= r.total ? total
+    : r.left === 0 ? `${total} · all read`
+    : `${total} · ~${formatMinutes(r.left)} left`;
+  return {
+    text,
+    tooltip: `From ${r.timed} reading${r.timed === 1 ? '' : 's'} with a linked note, at ${r.wpm} words a minute. Readings tracked in pages, or linked to a PDF, aren't counted.`,
+  };
+}
+
 // ─── Writing goal (#20) ─────────────────────────────────────────────────────
 // The reverse of reading pace: a target word count, measured against the
 // linked draft note by the same F6 service. Nothing to log — what's written
@@ -3088,6 +3206,43 @@ function getWritingGoalLine(assignment) {
 // Assignments all read it, so the three can't disagree again.
 function isClassInactive(cls) {
   return !!cls && (cls.status === 'completed' || cls.status === 'dropped');
+}
+
+// Prev/next class arrows (2026-12-05): the semester's ongoing classes in
+// Overview order (sem.classes), skipping completed and dropped ones. A
+// finished class gets no arrows (user: arrows there looked out of place;
+// the breadcrumb leads back). null also when there is no other ongoing
+// class to go to, so the class page shows no arrows (Principle 5).
+function getClassNeighbours(sem, classId) {
+  const classes = (sem && sem.classes) || [];
+  const at = classes.findIndex(c => c.id === classId);
+  if (at === -1 || isClassInactive(classes[at])) return null;
+  let prev = null, next = null;
+  for (let i = at - 1; i >= 0; i--) if (!isClassInactive(classes[i])) { prev = classes[i]; break; }
+  for (let i = at + 1; i < classes.length; i++) if (!isClassInactive(classes[i])) { next = classes[i]; break; }
+  if (!prev && !next) return null;
+  const ongoing = classes.filter(c => !isClassInactive(c));
+  return { prev, next, index: ongoing.indexOf(classes[at]), total: ongoing.length };
+}
+
+// Arrange classes (2026-12-05): puts sem.classes in the order of `ids`. The
+// Overview draws cards in that order and everything else that lists classes
+// follows it, so no new field. Matched by id: a class missing from `ids`
+// (added meanwhile, e.g. by sync) keeps its place after the listed ones, and
+// an id with no class is ignored. Returns whether the order changed.
+function reorderClasses(sem, ids) {
+  if (!sem || !Array.isArray(sem.classes)) return false;
+  const byId = new Map(sem.classes.map(c => [c.id, c]));
+  const listed = [];
+  for (const id of ids || []) {
+    const c = byId.get(id);
+    if (c && !listed.includes(c)) listed.push(c);
+  }
+  const rest = sem.classes.filter(c => !listed.includes(c));
+  const next = listed.concat(rest);
+  if (next.every((c, i) => c === sem.classes[i])) return false;
+  sem.classes = next;
+  return true;
 }
 
 // `activeOnly` skips completed/dropped classes (#55). Each row also carries
@@ -3283,6 +3438,18 @@ function parseBulkLectures(text, opts) {
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
 
+  // Lists copied from YouTube come double-spaced: a blank line after every
+  // lecture. When every lecture has a blank line before the next one (three
+  // lectures or more), one blank line is only spacing, so each gap loses one
+  // blank line: in such a paste, two blank lines mark a skipped meeting.
+  const isBlank = (l) => !l.trim();
+  let doubleSpaced = false;
+  if (lines.filter(l => !isBlank(l)).length >= 3 &&
+      lines.every((l, i) => i === 0 || isBlank(l) || isBlank(lines[i - 1]))) {
+    doubleSpaced = true;
+    lines = lines.filter((l, i) => !(isBlank(l) && !isBlank(lines[i - 1])));
+  }
+
   let cursor = null;
   if (patternActive) {
     const dayNums = meetingDays.map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
@@ -3303,7 +3470,7 @@ function parseBulkLectures(text, opts) {
       if (patternActive) { rows.push({ kind: 'skip', date: nextSlot() }); counts.skipped++; }
       continue;
     }
-    const { title, date } = splitBulkLine(raw, defaultYear);
+    const { title, date } = splitBulkLine(stripListMarker(raw), defaultYear);
     if (!title) continue;
     let finalDate = date;
     let source = date ? 'explicit' : 'none';
@@ -3314,23 +3481,49 @@ function parseBulkLectures(text, opts) {
     counts.lectures++;
     if (finalDate) counts.dated++; else counts.undated++;
   }
-  return { rows, counts, patternActive };
+  return { rows, counts, patternActive, doubleSpaced };
 }
 
 // Parses a bulk-assignment paste. Deliberately simpler than the lecture parser:
 // there is no date syntax and no pattern engine — every non-blank line is one
 // whole title (commas, page ranges, and chapter lists stay intact), and blank
 // lines are ignored everywhere. Due date and type are supplied by the modal,
-// not the text.
+// not the text. A leading list marker ("1.", "-") is dropped.
 function parseBulkAssignments(text) {
   const lines = (text || '').split('\n');
   const rows = [];
   for (const raw of lines) {
-    const title = raw.trim();
+    const title = stripListMarker(raw.trim()).trim();
     if (!title) continue;
     rows.push({ title });
   }
   return { rows, counts: { assignments: rows.length } };
+}
+
+// Edit lectures (2026-12-06, user): new dates for the checked lectures, in
+// the order given, one per meeting day from the first day on, as Bulk add
+// dates a paste. Lectures that had a date are re-dated (user). Returns a Map
+// id → ISO date, or null until a first day and a meeting day are picked.
+function planLectureDates(ids, startDate, meetingDays) {
+  if (!startDate || !ids || !ids.length) return null;
+  const dayNums = (meetingDays || []).map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
+  if (!dayNums.length) return null;
+  const cur = new Date(startDate + 'T12:00:00');
+  if (Number.isNaN(cur.getTime())) return null;
+  const out = new Map();
+  for (const id of ids) {
+    while (!dayNums.includes(cur.getDay())) cur.setDate(cur.getDate() + 1);
+    out.set(id, makeISO(cur.getFullYear(), cur.getMonth() + 1, cur.getDate()));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
+}
+
+// How many assignments and readings go with these lectures (for the delete
+// confirmation).
+function countLectureItems(cls, ids) {
+  const set = new Set(ids);
+  return (cls.lectures || []).filter(l => set.has(l.id)).reduce((n, l) => n + (l.assignments || []).length, 0);
 }
 
 function getAssignmentsSorted(cls) {
@@ -3419,13 +3612,32 @@ function formatDateLong(isoDate) {
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-// Stored as 24h "HH:MM"; displayed per locale. Anchored to an arbitrary date —
-// only the time-of-day portion is used.
+// 12h / 24h (Discussion #20, 2026-12-06): settings.timeFormat is '12h' or
+// '24h'; absent means Auto, which follows the system's region settings as
+// before. Storage stays 24h "HH:MM" whatever is chosen.
+function timeFormatSetting() {
+  const f = HC.plugin && HC.plugin.data && HC.plugin.data.settings && HC.plugin.data.settings.timeFormat;
+  return f === '12h' || f === '24h' ? f : 'auto';
+}
+
+// Whether times are shown and picked on a 24-hour clock. Auto asks the
+// system how it writes 1 PM.
+function uses24hClock() {
+  const f = timeFormatSetting();
+  if (f !== 'auto') return f === '24h';
+  return /13/.test(new Date(2000, 0, 1, 13, 0).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+}
+
+// Stored as 24h "HH:MM"; displayed per the Time format setting (Auto: per
+// locale). Anchored to an arbitrary date — only the time-of-day portion is used.
 function formatTimeShort(hhmm) {
   if (!hhmm) return '';
   const [h, m] = hhmm.split(':').map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return '';
   const d = new Date(2000, 0, 1, h, m);
+  const f = timeFormatSetting();
+  if (f === '24h') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  if (f === '12h') return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
@@ -3508,6 +3720,7 @@ function renderTimePicker(contentEl, labelText, initialValue, onChange) {
 // The picker itself, in parentEl (1.16.0: split out so a per-day row can hold
 // two). labelText names the hour menu for screen readers.
 function buildTimePicker(parentEl, labelText, initialValue, onChange) {
+  if (uses24hClock()) return buildTimePicker24(parentEl, labelText, initialValue, onChange);
   const wrap = parentEl.createDiv('hc-time-picker');
 
   const parsed = parse24hTo12h(initialValue);
@@ -3565,6 +3778,53 @@ function buildTimePicker(parentEl, labelText, initialValue, onChange) {
   minSel.addEventListener('change', () => { minute = Number(minSel.value); emit(); });
   amBtn.addEventListener('click', () => { if (!isSet) return; period = 'AM'; applyPeriodStyle(); emit(); });
   pmBtn.addEventListener('click', () => { if (!isSet) return; period = 'PM'; applyPeriodStyle(); emit(); });
+}
+
+// The 24-hour picker (2026-12-06): hours 00–23, no AM/PM. Same rules as the
+// 12-hour one (#54): "—" is empty and disables the minutes; picking an hour
+// emits at once. A saved time off the 5-minute steps keeps its minute.
+function buildTimePicker24(parentEl, labelText, initialValue, onChange) {
+  const wrap = parentEl.createDiv('hc-time-picker');
+  const m0 = /^(\d{1,2}):(\d{2})$/.exec(initialValue || '');
+  let isSet = !!m0 && +m0[1] < 24 && +m0[2] < 60;
+  let hour = isSet ? +m0[1] : null;
+  let minute = isSet ? +m0[2] : 0;
+
+  const hourSel = wrap.createEl('select', { cls: 'hc-time-select' });
+  hourSel.setAttr('aria-label', `${labelText} hour`);
+  const blank = hourSel.createEl('option', { text: '—', value: '' });
+  if (!isSet) blank.selected = true;
+  for (let h = 0; h < 24; h++) {
+    const opt = hourSel.createEl('option', { text: String(h).padStart(2, '0'), value: String(h) });
+    if (h === hour) opt.selected = true;
+  }
+
+  wrap.createSpan({ cls: 'hc-time-colon', text: ':' });
+
+  const minSel = wrap.createEl('select', { cls: 'hc-time-select' });
+  const mins = [];
+  for (let m = 0; m < 60; m += 5) mins.push(m);
+  if (!mins.includes(minute)) { mins.push(minute); mins.sort((a, b) => a - b); }
+  for (const m of mins) {
+    const opt = minSel.createEl('option', { text: String(m).padStart(2, '0'), value: String(m) });
+    if (m === minute) opt.selected = true;
+  }
+
+  const applyEnabled = () => {
+    minSel.disabled = !isSet;
+    wrap.toggleClass('hc-time-picker--empty', !isSet);
+  };
+  applyEnabled();
+
+  const emit = () => onChange(isSet ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` : '');
+
+  hourSel.addEventListener('change', () => {
+    if (hourSel.value === '') isSet = false;
+    else { isSet = true; hour = Number(hourSel.value); }
+    applyEnabled();
+    emit();
+  });
+  minSel.addEventListener('change', () => { minute = Number(minSel.value); emit(); });
 }
 
 // Month/week grid pills are narrow, so a lecture that picked up a merged
@@ -4785,6 +5045,7 @@ const HEAVY_FLOOR = 5;
 const HEAVY_FIXED_DEFAULT = 6;
 const HEAVY_EXAM_DEFAULT = 2;
 const HEAVY_DISMISS_KEY = 'hold-course-heavy-dismissed';
+const EINK_KEY = 'hold-course-eink';
 
 function heavyWeekOn(settings) { return settings.heavyWeek !== false; }
 function heavyExamPoints(settings) {
@@ -5018,6 +5279,11 @@ class HoldCoursePlugin extends Plugin {
     this._settingTab = new HoldCourseSettingTab(this.app, this);
     this.addSettingTab(this._settingTab);
 
+    // EXPERIMENTAL: for companion plugins, reached as
+    // app.plugins.plugins['hold-course'].api.experimental. May change or be
+    // removed in any release; check `version` before relying on it.
+    this.api = { experimental: { version: 1, update: (mutate) => this._experimentalUpdate(mutate) } };
+
     // saveData directly rather than save() — no views exist yet at this point.
     if (changed) await this.saveData(this.data);
     await this._recordDiskStamp();
@@ -5055,6 +5321,9 @@ class HoldCoursePlugin extends Plugin {
       name: 'Open Hold Course',
       callback: () => this.activateView(),
     });
+
+    // 1.18.0: search by title, also from the Search box in the top bar.
+    this.addCommand({ id: 'search', name: 'Search', callback: () => this.openSearch() });
 
     // 1.14.0 exports.
     this.addCommand({ id: 'export-calendar', name: 'Export calendar (.ics)', callback: () => this.writeCalendar(false) });
@@ -5266,6 +5535,8 @@ class HoldCoursePlugin extends Plugin {
   }
 
   onunload() {
+    // Stops any api.experimental.update() still waiting (see _experimentalUpdate).
+    this._unloaded = true;
     window.clearTimeout(this._recheckTimer);
     clearTimeout(this._calTimer);
     clearTimeout(this._taskTimer);
@@ -5280,8 +5551,25 @@ class HoldCoursePlugin extends Plugin {
     document.body.style.removeProperty('--hc-navbar-h');
   }
 
+  // Per device, in Obsidian's local storage for this vault, so a synced
+  // data.json never carries it from a phone to an e-ink tablet or back.
+  // null = never set on this device.
+  _einkStored() {
+    if (this._einkMem === undefined) {
+      let saved = null;
+      try { saved = this.app.loadLocalStorage ? this.app.loadLocalStorage(EINK_KEY) : null; } catch (e) { saved = null; }
+      this._einkMem = typeof saved === 'boolean' ? saved : null;
+    }
+    return this._einkMem;
+  }
+  isEinkMode() { return this._einkStored() === true; }
+  setEinkMode(on) {
+    this._einkMem = !!on;
+    try { if (this.app.saveLocalStorage) this.app.saveLocalStorage(EINK_KEY, this._einkMem); } catch (e) { /* kept in memory */ }
+  }
+
   applyEinkClass() {
-    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', !!this.data.settings.einkMode);
+    for (const doc of this._hcDocs()) doc.body.classList.toggle('hc-eink', this.isEinkMode());
   }
 
   // 1.17.1: Obsidian 1.16.0's native interface on phones draws Settings and
@@ -5349,6 +5637,59 @@ class HoldCoursePlugin extends Plugin {
     await this._reloadIfChanged(true);
   }
 
+  // EXPERIMENTAL (api.experimental.update). `mutate` gets a copy of the data
+  // and must be synchronous: from the clone to the swap there is no await, so
+  // an edit the user makes meanwhile can't land in between and be overwritten.
+  // One save and one repaint per call, and only when something changed.
+  // The caller owns what it changes; nothing is checked except the shape.
+  // Returns what `mutate` returned.
+  // Waits first while the user is editing (same test as the sync reload,
+  // _reloadBlocked): an open dialog or focused field holds objects from the
+  // old data, and its save would write into them after the swap and lose the
+  // edit silently. So the user's edit lands first, this change goes on top.
+  // Calls run one at a time. No timeout: it stays pending while a modal is open.
+  // (review of #24)
+  // If Hold Course is turned off or updated while a call waits, the call
+  // rejects instead: this copy's data is stale by then, and saving it would
+  // overwrite whatever the new copy has saved since. (LiveAQuietLife, 2026-12-17)
+  _experimentalUpdate(mutate) {
+    if (typeof mutate !== 'function') return Promise.reject(new Error('Hold Course API: update() takes a function'));
+    const gone = () => new Error('Hold Course API: Hold Course was unloaded; nothing was changed');
+    const run = async () => {
+      if (this._unloaded) throw gone();
+      while (this._reloadBlocked() || this._reloading || this._saving > 0) {
+        await new Promise(r => window.setTimeout(r, 500));
+        if (this._unloaded) throw gone();
+      }
+      return this._experimentalApply(mutate);
+    };
+    const p = (this._apiQueue || Promise.resolve()).then(run);
+    this._apiQueue = p.catch(() => {});
+    return p;
+  }
+
+  async _experimentalApply(mutate) {
+    const draft = structuredClone(this.data);
+    const result = mutate(draft);
+    if (result instanceof Promise) throw new Error('Hold Course API: update() takes a synchronous function');
+    if (!draft || !Array.isArray(draft.semesters)) throw new Error('Hold Course API: update() left no semesters list');
+    if (JSON.stringify(draft) !== JSON.stringify(this.data)) {
+      const prev = this.data;
+      this.data = draft;
+      this._normalizeData();
+      try {
+        await this.save();
+      } catch (e) {
+        this.data = prev; // memory must not run ahead of disk
+        throw e;
+      }
+      this.applyEinkClass();
+      this.applyUiScale();
+      this.refreshMainView();
+    }
+    return result;
+  }
+
   // #46: everything onload() did to turn raw data.json into a usable
   // this.data, pulled out so a reload gets the identical treatment. Before
   // this, a reload skipped the settings defaults and migrations, so a file
@@ -5364,7 +5705,7 @@ class HoldCoursePlugin extends Plugin {
   // and a backup restore (1.16.0), so restored data gets the same treatment.
   // Returns true if anything changed.
   _normalizeData() {
-    this.data.settings = this.data.settings || { einkMode: false };
+    this.data.settings = this.data.settings || {};
     // #13: additive — existing users' settings object already exists, so the
     // `||` above never runs for them. uiScale needs its own explicit check,
     // same principle as the migration functions below: only ever write keys
@@ -5372,6 +5713,15 @@ class HoldCoursePlugin extends Plugin {
     if (this.data.settings.uiScale === undefined) this.data.settings.uiScale = 100;
     // Additive migrations: only ever write keys that were absent.
     let changed = this._migrateSemesters();
+    // 1.19.0: einkMode moved out of data.json to this device's local storage.
+    // Each device copies the old value once, the first time it runs this
+    // version. The key itself stays in data.json for now: an older Hold Course
+    // on another device still reads it, and deleting it would turn grayscale
+    // off there until that device updates. Remove it in a later release.
+    // (LiveAQuietLife, 2026-12-17)
+    if ('einkMode' in this.data.settings && this._einkStored() === null) {
+      this.setEinkMode(this.data.settings.einkMode === true);
+    }
     if (this._migrateDataVersion()) changed = true;
     const renames = this._migrateTypeClashes();
     if (renames.length) {
@@ -5542,6 +5892,35 @@ class HoldCoursePlugin extends Plugin {
     for (const b of (this._agendaBlocks || [])) b.draw();
   }
 
+  // 1.18.0: the Search box. The semester being viewed in the main tab (or the
+  // current one) ranks first.
+  openSearch() {
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+    const view = leaf && leaf.view instanceof HoldCourseView ? leaf.view : null;
+    const sem = view ? view._getViewedSemester() : this.getCurrentSemester();
+    const items = buildSearchItems(this.data, sem ? sem.id : null);
+    new SearchSuggestModal(this.app, items, item => this.openSearchResult(item)).open();
+  }
+
+  // Opens a search result in the main tab. An item in another semester passes
+  // that semester, as a click through from Courses does.
+  async openSearchResult(item) {
+    await this.activateView();
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+    if (leaf && leaf.loadIfDeferred) await leaf.loadIfDeferred();
+    const view = leaf && leaf.view;
+    if (!(view instanceof HoldCourseView)) return;
+    if (item.kind === 'group') { view.navigateToGroup(item.group.id); return; }
+    const cur = this.getCurrentSemester();
+    const semId = cur && item.sem && item.sem.id === cur.id ? null : (item.sem ? item.sem.id : null);
+    const c = item.cls.id;
+    if (item.kind === 'class')      view.navigate('class', c, null, null, null, null, semId);
+    if (item.kind === 'lecture')    view.navigate('lecture', c, item.lec.id, null, null, null, semId);
+    if (item.kind === 'assignment') view.navigate('assignment', c, item.lec ? item.lec.id : null, item.assignment.id, null, null, semId);
+    if (item.kind === 'exam')       view.navigate('exam', c, null, null, item.exam.id, null, semId);
+    if (item.kind === 'resource')   view.navigate('resource', c, null, null, null, item.resource.id, semId);
+  }
+
   // Opens a date item (lecture, assignment, exam) in the main view. Was the
   // Today view's _navigateToItem; #71 shares it with the agenda.
   async openItem(item) {
@@ -5608,7 +5987,7 @@ class HoldCoursePlugin extends Plugin {
     for (const sem of (this.data.semesters || [])) {
       for (const cls of (sem.classes || [])) {
         fix(cls, 'syllabusNote'); // #44
-        for (const lec of (cls.lectures || [])) fix(lec, 'vaultLink');
+        for (const lec of (cls.lectures || [])) LECTURE_NOTE_KEYS.forEach(k => fix(lec, k));
         for (const a of this._allClassAssignments(cls)) fix(a, 'linkedNote');
       }
       for (const r of (sem.resources || [])) fix(r, 'vaultLink');
@@ -6880,10 +7259,15 @@ class HoldCoursePlugin extends Plugin {
   // The Create button on the lecture and assignment screens: ask if the
   // name is taken, create, onLinked(path), then open the note in a new tab.
   createAndLinkNote(kind, cls, item, n, onLinked) {
+    const existing = this.itemNotePath(kind, cls, item, n);
+    // 1.18.0: when that name is already one of this lecture's notes, a second
+    // Create note means another note, so it's "… 2" without asking.
+    const own = kind === 'lecture' && lectureNotePaths(item).includes(existing);
     this._createNoteFlow(
-      this.itemNotePath(kind, cls, item, n),
-      (mode) => this.createItemNote(kind, cls, item, n, mode),
+      existing,
+      (mode) => this.createItemNote(kind, cls, item, n, own ? 'new' : mode),
       onLinked,
+      own,
     );
   }
 
@@ -6968,7 +7352,7 @@ class HoldCoursePlugin extends Plugin {
     }
   }
 
-  _createNoteFlow(existing, create, onLinked) {
+  _createNoteFlow(existing, create, onLinked, skipAsk = false) {
     const run = async (mode) => {
       let path;
       try {
@@ -6982,7 +7366,7 @@ class HoldCoursePlugin extends Plugin {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file) await this.openNoteFile(file);
     };
-    if (this.app.vault.getAbstractFileByPath(existing)) {
+    if (!skipAsk && this.app.vault.getAbstractFileByPath(existing)) {
       new SyllabusNoteChoiceModal(this.app, existing, run, {
         title: 'A note with this name already exists',
         body: `${existing} is already in your vault. Use it, or start a new note? Starting a new one leaves the old note where it is.`,
@@ -7217,7 +7601,7 @@ class HoldCoursePlugin extends Plugin {
       lec.id = generateId();
       lec.status = 'not-started';
       lec.date = moveDate(lec.date);
-      if (!keepNotes) { lec.notes = ''; lec.vaultLink = ''; }
+      if (!keepNotes) { lec.notes = ''; lec.vaultLink = ''; delete lec.vaultLink2; delete lec.vaultLink3; }
       for (const a of (lec.assignments || [])) resetAssignment(a);
     }
     for (const a of (cls.assignments || [])) resetAssignment(a);
@@ -7665,13 +8049,12 @@ class HoldCourseSettingTab extends PluginSettingTab {
       .setName('Grayscale display mode')
       .setDesc('Increases text contrast and size for e-ink displays (e.g. Boox tablets) or a phone/tablet set to grayscale — both wash out low-contrast text the same way.')
       .addToggle((toggle) => toggle
-        .setValue(this.plugin.data.settings.einkMode)
+        .setValue(this.plugin.isEinkMode())
         .onChange(async (value) => {
-          this.plugin.data.settings.einkMode = value;
+          this.plugin.setEinkMode(value);
           this.plugin.applyEinkClass();
-          await this.plugin.save();
-          // #68: colors set inline are picked at render time; repaint the
-          // main view (save() already repaints Today).
+          // #68: colors set inline are picked at render time; repaint both views.
+          this.plugin.refreshTodayView();
           this.plugin.refreshMainView();
         }));
 
@@ -7703,6 +8086,23 @@ class HoldCourseSettingTab extends PluginSettingTab {
         .onChange(async (on) => {
           if (on) delete this.plugin.data.settings.dimFinished;
           else this.plugin.data.settings.dimFinished = false;
+          await this.plugin.save();
+          this.plugin.refreshMainView();
+        }));
+
+    // 2026-12-06 (Discussion #20): absent means Auto. Repaints both views,
+    // since times show on nearly every screen.
+    new Setting(containerEl)
+      .setName('Time format')
+      .setDesc('How times are shown and picked. Auto follows your system\'s region settings.')
+      .addDropdown(dd => dd
+        .addOption('auto', 'Auto')
+        .addOption('12h', '12-hour (2:30 PM)')
+        .addOption('24h', '24-hour (14:30)')
+        .setValue(timeFormatSetting())
+        .onChange(async v => {
+          if (v === 'auto') delete this.plugin.data.settings.timeFormat;
+          else this.plugin.data.settings.timeFormat = v;
           await this.plugin.save();
           this.plugin.refreshMainView();
         }));
@@ -8323,6 +8723,13 @@ class HoldCourseView extends ItemView {
     this.coursesTab = 'Classes';   // #75: the same tabs on Courses
     this.previousScreen = null;
     this.assignmentOrigin = null; // #56
+    // #144: prev/next follow the list the detail screen was opened from.
+    // _shownSeq = what the screen on display lists, in display order (set by
+    // the list renderers, cleared on every render). listSeq = the sequence
+    // the current detail screen steps through, adopted in navigate().
+    this.listSeq = null;
+    this._shownSeq = null;
+    this._keepSeq = null;
     this.globalAssignFilterClassId = null;
     this.globalAssignFilterType = null;
     this.classAssignFilterType = null;
@@ -8386,11 +8793,22 @@ class HoldCourseView extends ItemView {
     this.screen = 'dashboard';
     this.currentClassId = this.currentLectureId = this.currentAssignmentId = null;
     this.currentExamId = this.currentResourceId = this.currentGroupId = null;
-    this.viewedSemesterId = this.previousScreen = this.groupOrigin = this.assignmentOrigin = null;
+    this.viewedSemesterId = this.previousScreen = this.groupOrigin = this.assignmentOrigin = this.listSeq = null;
     this.globalAssignFilterClassId = this.libraryFilterClassId = this.calFilterClassId = null;
   }
 
   navigate(screen, classId = null, lectureId = null, assignmentId = null, examId = null, resourceId = null, semesterId = null, tab = null, groupId = null) {
+    // #144: stepping with prev/next keeps the sequence; opening a row adopts
+    // the list on display if it holds this kind of item; anything else
+    // (calendar, Today, back buttons, links) starts without one.
+    if (this._keepSeq) {
+      this.listSeq = this._keepSeq;
+    } else if (this._shownSeq && this._shownSeq.kind === screen) {
+      this.listSeq = this._shownSeq;
+    } else {
+      this.listSeq = null;
+    }
+    this._keepSeq = null;
     // Which semester the detail screens resolve against. Deliberately gated on
     // classId alone, NOT on screen === 'class': the calendar and the Today
     // sidebar navigate straight to 'lecture'/'assignment' without ever passing
@@ -8440,6 +8858,30 @@ class HoldCourseView extends ItemView {
     this.render();
   }
 
+  // #144: the list on display, for rows opened from it. items are
+  // { classId, lectureId, id } in display order.
+  _showSeq(kind, items) {
+    this._shownSeq = { kind, items };
+  }
+
+  // Neighbours of the current item in the list it was opened from, or null
+  // (caller falls back to the old class-wide order).
+  _seqNeighbours(kind, id) {
+    const seq = this.listSeq;
+    if (!seq || seq.kind !== kind) return null;
+    const index = seq.items.findIndex(it => it.id === id);
+    if (index === -1) return null;
+    return { seq, index, total: seq.items.length, prev: seq.items[index - 1] || null, next: seq.items[index + 1] || null };
+  }
+
+  // prev/next click: same sequence, different item.
+  _stepInSeq(seq, screen, item) {
+    this._keepSeq = seq;
+    if (screen === 'lecture') this.navigate('lecture', item.classId, item.id);
+    else if (screen === 'exam') this.navigate('exam', item.classId, null, null, item.id);
+    else this.navigate('assignment', item.classId, item.lectureId || null, item.id);
+  }
+
   // #75: groups live outside semesters, so the group page passes no class and
   // no semester, and the class reset above clears any Courses context.
   navigateToGroup(groupId, origin = null) {
@@ -8476,7 +8918,7 @@ class HoldCourseView extends ItemView {
     if (!['class', 'lecture', 'assignment'].includes(this.screen)) return false;
     const cls = (sem.classes || []).find(c => c.id === this.currentClassId);
     if (!cls) return false;
-    return (cls.lectures || []).some(l => l.vaultLink === path)
+    return (cls.lectures || []).some(l => lectureNotePaths(l).includes(path))
       || this.plugin._allClassAssignments(cls).some(a => a.linkedNote === path);
   }
 
@@ -8569,6 +9011,7 @@ class HoldCourseView extends ItemView {
     this._closeCalPopover();
     if (this._filterDropdown) this._filterDropdown.close();
 
+    this._shownSeq = null;
     this.contentEl.empty();
     // #40: contentEl (view-content) can carry leftover scrollTop from
     // whatever was scrolled previously — it has no intentional scroll state
@@ -8664,6 +9107,14 @@ class HoldCourseView extends ItemView {
       btn.createSpan({ text: item.label });
       btn.addEventListener('click', () => this.navigate(item.screen));
     }
+
+    // 1.18.0: a small search box, last so Overview stays first; opens the
+    // Search dialog.
+    const search = nav.createEl('button', { cls: 'hc-search-box' });
+    search.setAttribute('aria-label', 'Search');
+    setIcon(search.createSpan({ cls: 'hc-nav-icon' }), 'search');
+    search.createSpan({ cls: 'hc-search-box-text', text: 'Search' });
+    search.addEventListener('click', () => this.plugin.openSearch());
   }
 
   _renderBreadcrumb(bc) {
@@ -9462,6 +9913,14 @@ class HoldCourseView extends ItemView {
           this.render();
         }).open();
       }));
+      // 2026-12-05: the card order, for the whole semester. Hidden with
+      // fewer than two classes (nothing to arrange).
+      const cardSem = (this.plugin.data.semesters || []).find(s => s.id === semesterId);
+      if (cardSem && (cardSem.classes || []).length >= 2) {
+        menu.addItem(item => item.setTitle('Arrange classes…').setIcon('arrow-up-down').onClick(() => {
+          new ArrangeClassesModal(this.app, this.plugin, semesterId, () => this.render()).open();
+        }));
+      }
       menu.addSeparator();
       menu.addItem(item => item.setTitle('Delete class').setIcon('trash-2').onClick(() => {
         new DeleteClassModal(this.app, this.plugin, semesterId, cls, () => {
@@ -9632,6 +10091,30 @@ class HoldCourseView extends ItemView {
     if (!cls) { this.navigate('dashboard'); return; }
 
     const color = getColor(cls.colorIndex);
+
+    // Prev/next class (2026-12-05), top right like the other detail screens.
+    // Ongoing classes only; none on a completed or dropped class. Keeps the tab you're on and the semester you're viewing (a past one
+    // from Courses stays put); filters reset as on any class change. A tab
+    // the next class lacks (Grades) falls back to Lectures below.
+    const clsNb = getClassNeighbours(sem, cls.id);
+    if (clsNb) {
+      const topbar = content.createDiv('hc-detail-topbar hc-class-topbar');
+      const navEl = topbar.createDiv('hc-detail-nav');
+      const go = (to) => {
+        if (to) this.navigate('class', to.id, null, null, null, null, this.viewedSemesterId, this.currentTab);
+      };
+      const prevBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
+      setIcon(prevBtn, 'chevron-left');
+      prevBtn.setAttribute('aria-label', clsNb.prev ? `Previous class: ${classLabel(clsNb.prev)}` : 'Previous class');
+      prevBtn.disabled = !clsNb.prev;
+      prevBtn.addEventListener('click', () => go(clsNb.prev));
+      navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${clsNb.index + 1} / ${clsNb.total}` });
+      const nextBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
+      setIcon(nextBtn, 'chevron-right');
+      nextBtn.setAttribute('aria-label', clsNb.next ? `Next class: ${classLabel(clsNb.next)}` : 'Next class');
+      nextBtn.disabled = !clsNb.next;
+      nextBtn.addEventListener('click', () => go(clsNb.next));
+    }
 
     // Class header
     const header = content.createDiv('hc-class-header');
@@ -9869,6 +10352,17 @@ class HoldCourseView extends ItemView {
 
     const rightControls = controlRow.createDiv('hc-lecture-controls-right');
 
+    // Edit lectures (2026-12-06, user): date or delete many at once.
+    if ((cls.lectures || []).length) {
+      const editAllBtn = rightControls.createEl('button', { cls: 'hc-btn' });
+      const editAllIcon = editAllBtn.createSpan({ cls: 'hc-btn-icon' });
+      setIcon(editAllIcon, 'list-checks');
+      editAllBtn.createSpan({ text: 'Edit lectures' });
+      editAllBtn.addEventListener('click', () => {
+        new EditLecturesModal(this.app, this.plugin, sem.id, cls.id, () => this.render()).open();
+      });
+    }
+
     const bulkBtn = rightControls.createEl('button', { cls: 'hc-btn' });
     const bulkIcon = bulkBtn.createSpan({ cls: 'hc-btn-icon' });
     setIcon(bulkIcon, 'list-plus');
@@ -9901,6 +10395,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All lectures marked done.' });
     } else {
+      this._showSeq('lecture', displayed.map(l => ({ classId: cls.id, id: l.id })));
       for (const lec of displayed) {
         const chronNum = sorted.indexOf(lec) + 1;
         this._renderLectureRow(list, lec, chronNum, color, sem, cls);
@@ -9932,10 +10427,12 @@ class HoldCourseView extends ItemView {
     // Linked-note flag. Silent when absent — no placeholder, no greyed state.
     // Reads lec.vaultLink (the Browse/Open note/Remove field on the lecture
     // detail), not lec.notes (the Key Concepts textarea).
-    if (this.plugin.noteIsMissing(lec.vaultLink)) {
+    // 1.18.0: counts all three note fields; "Note missing" if any is gone.
+    const lecNotes = lectureNotePaths(lec);
+    if (lecNotes.some(p => this.plugin.noteIsMissing(p))) {
       right.createDiv({ cls: 'hc-lecture-note-flag hc-note-missing', text: 'Note missing' });
-    } else if ((lec.vaultLink || '').trim()) {
-      right.createDiv({ cls: 'hc-lecture-note-flag', text: 'Linked note' });
+    } else if (lecNotes.length) {
+      right.createDiv({ cls: 'hc-lecture-note-flag', text: lecNotes.length === 1 ? 'Linked note' : `${lecNotes.length} linked notes` });
     }
 
     // #9: broken out by Reading vs. everything else — "2 assignments" was
@@ -10031,21 +10528,23 @@ class HoldCourseView extends ItemView {
     backBtn.addEventListener('click', () => this.navigate('class', cls.id));
 
     const navEl = topbar.createDiv('hc-detail-nav');
-    const idx = sorted.indexOf(lec);
-    const prevLec = sorted[idx - 1] || null;
-    const nextLec = sorted[idx + 1] || null;
+    const lecNb = this._seqNeighbours('lecture', lec.id);
+    const idx = lecNb ? lecNb.index : sorted.indexOf(lec);
+    const lecTotal = lecNb ? lecNb.total : sorted.length;
+    const prevLec = lecNb ? lecNb.prev : (sorted[idx - 1] || null);
+    const nextLec = lecNb ? lecNb.next : (sorted[idx + 1] || null);
     const prevLecBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(prevLecBtn, 'chevron-left');
     prevLecBtn.disabled = !prevLec;
     prevLecBtn.addEventListener('click', () => {
-      if (prevLec) this.navigate('lecture', cls.id, prevLec.id);
+      if (prevLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', prevLec) : this.navigate('lecture', cls.id, prevLec.id);
     });
-    navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${idx + 1} / ${sorted.length}` });
+    navEl.createSpan({ cls: 'hc-detail-nav-pos', text: `${idx + 1} / ${lecTotal}` });
     const nextLecBtn = navEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextLecBtn, 'chevron-right');
     nextLecBtn.disabled = !nextLec;
     nextLecBtn.addEventListener('click', () => {
-      if (nextLec) this.navigate('lecture', cls.id, nextLec.id);
+      if (nextLec) lecNb ? this._stepInSeq(lecNb.seq, 'lecture', nextLec) : this.navigate('lecture', cls.id, nextLec.id);
     });
 
     // Lecture label
@@ -10058,7 +10557,21 @@ class HoldCourseView extends ItemView {
 
     // Date
     if (lec.date) {
-      content.createDiv({ cls: 'hc-lecture-detail-date', text: formatDateLong(lec.date) });
+      const dateEl = content.createDiv({ cls: 'hc-lecture-detail-date', text: formatDateLong(lec.date) });
+      if (cls.courseUrl) dateEl.addClass('hc-lecture-detail-date--tight');
+    }
+
+    // Course page (2026-12-09): the class's website, as on the class page, so a
+    // lecture opened from the Calendar reaches the course in one click.
+    if (cls.courseUrl) {
+      const courseEl = content.createDiv('hc-lecture-detail-course');
+      const courseIcon = courseEl.createSpan({ cls: 'hc-inline-icon' });
+      setIcon(courseIcon, 'external-link');
+      courseIcon.style.color = accentText(color);
+      const courseLink = courseEl.createEl('a', { text: 'Course page', href: cls.courseUrl });
+      courseLink.setAttribute('target', '_blank');
+      courseLink.setAttribute('rel', 'noopener noreferrer');
+      courseLink.style.color = accentText(color);
     }
 
     // Status + actions row
@@ -10106,15 +10619,46 @@ class HoldCourseView extends ItemView {
 
     // Vault link section
     content.createDiv({ cls: 'hc-lecture-section-label', text: 'Lecture Notes' });
-    const vaultLinkSection = content.createDiv('hc-assign-note-section');
+    // hc-lecture-main-note: the extra notes always follow, so this field sits
+    // close above them (a class, not :has(), per the Obsidian review lint).
+    const vaultLinkSection = content.createDiv('hc-assign-note-section hc-lecture-main-note');
 
     // 1.14.0: Create note makes one from the lecture template, linked and opened.
+    const createLectureNote = (onLinked) => this.plugin.createAndLinkNote('lecture', cls, lec, num, onLinked);
     this._renderNoteField(vaultLinkSection, {
       getPath: () => lec.vaultLink,
       setPath: (p) => { lec.vaultLink = p; },
       placeholder: 'path/to/notes.md',
-      create: (onLinked) => this.plugin.createAndLinkNote('lecture', cls, lec, num, onLinked),
+      create: createLectureNote,
     });
+
+    // 1.18.0 (user): up to two more notes under the same heading. A field
+    // shows only when it holds a note or was just added with "+ Add note";
+    // Remove empties it and hides it again. An empty field is deleted from
+    // the lecture, not kept as '', so old data stays as it was.
+    const extraKeys = LECTURE_NOTE_KEYS.slice(1);
+    const shownExtra = new Set(extraKeys.filter(k => String(lec[k] || '').trim()));
+    const extrasWrap = content.createDiv('hc-lecture-extra-notes');
+    const drawExtras = () => {
+      extrasWrap.empty();
+      for (const key of extraKeys) {
+        if (!shownExtra.has(key)) continue;
+        const field = extrasWrap.createDiv('hc-assign-note-section hc-lecture-extra-note');
+        this._renderNoteField(field, {
+          getPath: () => lec[key],
+          setPath: (p) => { if (p) lec[key] = p; else delete lec[key]; },
+          placeholder: 'path/to/another-note.md',
+          create: createLectureNote,
+          onChange: () => { if (!lec[key]) { shownExtra.delete(key); drawExtras(); } },
+        });
+      }
+      const free = extraKeys.find(k => !shownExtra.has(k));
+      if (free) {
+        const addBtn = extrasWrap.createEl('button', { cls: 'hc-btn hc-btn--sm hc-lecture-add-note', text: '+ Add note' });
+        addBtn.addEventListener('click', () => { shownExtra.add(free); drawExtras(); });
+      }
+    };
+    drawExtras();
 
     // #9: split into Readings and Assignments, mirroring the class-level
     // tabs — "Assignments" here used to mean "everything for this lecture,"
@@ -10124,8 +10668,17 @@ class HoldCourseView extends ItemView {
     // empty state rather than disappearing, so the structure is visible
     // even before anything's been added.
     const lecAssignments = lec.assignments || [];
+    this._showSeq('assignment', [
+      ...lecAssignments.filter(a => a.type === 'Reading'),
+      ...lecAssignments.filter(a => a.type !== 'Reading'),
+    ].map(a => ({ classId: cls.id, lectureId: lec.id, id: a.id })));
 
     content.createDiv({ cls: 'hc-lecture-section-label', text: 'Readings' });
+    const readingTime = getLectureReadingTimeLine(lec);
+    if (readingTime) {
+      const rtEl = content.createDiv({ cls: 'hc-lecture-reading-time', text: readingTime.text });
+      if (readingTime.tooltip) rtEl.setAttribute('title', readingTime.tooltip);
+    }
     const readingList = content.createDiv('hc-lecture-assign-list');
     this._renderLectureAssignRows(
       readingList,
@@ -10325,6 +10878,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: this.classAssignFilterType ? `No ${this.classAssignFilterType} assignments.` : 'All assignments done.' });
     } else {
+      this._showSeq('assignment', displayed.map(i => ({ classId: cls.id, id: i.assignment.id })));
       for (const { assignment, lectureLabel } of displayed) {
         this._renderAssignmentRow(list, assignment, lectureLabel, sem, cls);
       }
@@ -10495,6 +11049,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All readings done.' });
     } else {
+      this._showSeq('assignment', displayed.map(i => ({ classId: cls.id, id: i.assignment.id })));
       for (const { assignment, lectureLabel } of displayed) {
         this._renderReadingRow(list, assignment, lectureLabel, sem, cls);
       }
@@ -10647,9 +11202,11 @@ class HoldCourseView extends ItemView {
     const isReading = assignment.type === 'Reading';
     const assignSorted = getAssignmentsSorted(cls)
       .filter(item => (item.assignment.type === 'Reading') === isReading);
-    const assignIdx = assignSorted.findIndex(item => item.assignment.id === assignment.id);
-    const prevAssign = assignIdx > 0 ? assignSorted[assignIdx - 1] : null;
-    const nextAssign = assignIdx < assignSorted.length - 1 ? assignSorted[assignIdx + 1] : null;
+    const aNb = this._seqNeighbours('assignment', assignment.id);
+    const assignIdx = aNb ? aNb.index : assignSorted.findIndex(item => item.assignment.id === assignment.id);
+    const assignTotal = aNb ? aNb.total : assignSorted.length;
+    const prevAssign = aNb ? aNb.prev : (assignIdx > 0 ? assignSorted[assignIdx - 1] : null);
+    const nextAssign = aNb ? aNb.next : (assignIdx < assignSorted.length - 1 ? assignSorted[assignIdx + 1] : null);
 
     const topbar = content.createDiv('hc-detail-topbar');
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
@@ -10684,14 +11241,18 @@ class HoldCourseView extends ItemView {
     setIcon(prevAssignBtn, 'chevron-left');
     prevAssignBtn.disabled = !prevAssign;
     prevAssignBtn.addEventListener('click', () => {
-      if (prevAssign) this.navigate('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
+      if (!prevAssign) return;
+      if (aNb) this._stepInSeq(aNb.seq, 'assignment', prevAssign);
+      else this.navigate('assignment', cls.id, prevAssign.lectureId, prevAssign.assignment.id);
     });
-    assignNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: assignIdx >= 0 ? `${assignIdx + 1} / ${assignSorted.length}` : '' });
+    assignNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: assignIdx >= 0 ? `${assignIdx + 1} / ${assignTotal}` : '' });
     const nextAssignBtn = assignNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextAssignBtn, 'chevron-right');
     nextAssignBtn.disabled = !nextAssign;
     nextAssignBtn.addEventListener('click', () => {
-      if (nextAssign) this.navigate('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
+      if (!nextAssign) return;
+      if (aNb) this._stepInSeq(aNb.seq, 'assignment', nextAssign);
+      else this.navigate('assignment', cls.id, nextAssign.lectureId, nextAssign.assignment.id);
     });
 
     // Type pill + title
@@ -11201,6 +11762,7 @@ class HoldCourseView extends ItemView {
       const empty = list.createDiv('hc-empty');
       empty.createDiv({ cls: 'hc-empty-text', text: 'All exams done.' });
     } else {
+      this._showSeq('exam', displayed.map(e => ({ classId: cls.id, id: e.id })));
       for (const exam of displayed) {
         this._renderExamRow(list, exam, sem, cls);
       }
@@ -11278,9 +11840,11 @@ class HoldCourseView extends ItemView {
 
     // Top bar: back button + prev/next nav
     const examSorted = getExamsSorted(cls);
-    const examIdx = examSorted.findIndex(e => e.id === exam.id);
-    const prevExam = examIdx > 0 ? examSorted[examIdx - 1] : null;
-    const nextExam = examIdx < examSorted.length - 1 ? examSorted[examIdx + 1] : null;
+    const eNb = this._seqNeighbours('exam', exam.id);
+    const examIdx = eNb ? eNb.index : examSorted.findIndex(e => e.id === exam.id);
+    const examTotal = eNb ? eNb.total : examSorted.length;
+    const prevExam = eNb ? eNb.prev : (examIdx > 0 ? examSorted[examIdx - 1] : null);
+    const nextExam = eNb ? eNb.next : (examIdx < examSorted.length - 1 ? examSorted[examIdx + 1] : null);
 
     const topbar = content.createDiv('hc-detail-topbar');
     const backBtn = topbar.createEl('button', { cls: 'hc-btn hc-lecture-back-btn' });
@@ -11297,14 +11861,18 @@ class HoldCourseView extends ItemView {
     setIcon(prevExamBtn, 'chevron-left');
     prevExamBtn.disabled = !prevExam;
     prevExamBtn.addEventListener('click', () => {
-      if (prevExam) this.navigate('exam', cls.id, null, null, prevExam.id);
+      if (!prevExam) return;
+      if (eNb) this._stepInSeq(eNb.seq, 'exam', prevExam);
+      else this.navigate('exam', cls.id, null, null, prevExam.id);
     });
-    examNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: examIdx >= 0 ? `${examIdx + 1} / ${examSorted.length}` : '' });
+    examNavEl.createSpan({ cls: 'hc-detail-nav-pos', text: examIdx >= 0 ? `${examIdx + 1} / ${examTotal}` : '' });
     const nextExamBtn = examNavEl.createEl('button', { cls: 'hc-detail-nav-btn' });
     setIcon(nextExamBtn, 'chevron-right');
     nextExamBtn.disabled = !nextExam;
     nextExamBtn.addEventListener('click', () => {
-      if (nextExam) this.navigate('exam', cls.id, null, null, nextExam.id);
+      if (!nextExam) return;
+      if (eNb) this._stepInSeq(eNb.seq, 'exam', nextExam);
+      else this.navigate('exam', cls.id, null, null, nextExam.id);
     });
 
     // Title
@@ -12025,6 +12593,7 @@ class HoldCourseView extends ItemView {
     const seams = sem.assignSortKey === 'code';
     let prevClassId = null;
 
+    this._showSeq('assignment', allAssigns.map(a => ({ classId: a.classId, lectureId: a.lectureId || null, id: a.id })));
     for (const a of allAssigns) {
       const cls = classes.find(c => c.id === a.classId);
       if (!cls) continue;
@@ -12986,6 +13555,7 @@ class HoldCourseView extends ItemView {
     const top = Math.max(8, Math.min(rect.top, window.innerHeight - 320));
     pop.style.left = `${left}px`;
     pop.style.top  = `${top}px`;
+    pop.style.maxHeight = `${window.innerHeight - top - 8}px`;
 
     pop.createDiv({ cls: 'hc-cal-popover-date', text: formatDateLong(dateISO) });
 
@@ -14223,6 +14793,98 @@ class MoveClassModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+// Arrange classes (2026-12-05, user): the semester's classes in a vertical
+// list with up/down buttons, so the wording fits a one- or two-column grid
+// and a long move is one dialog, not one menu per step. Works the same on a
+// phone (no dragging). Nothing changes until Done; closing any other way
+// discards the draft. Finished classes are listed too (they are cards on the
+// Overview), dimmed like their cards.
+class ArrangeClassesModal extends Modal {
+  constructor(app, plugin, semesterId, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.semesterId = semesterId;
+    this.onDone = onDone;
+    this.order = null;   // class ids, the draft
+    this.movedId = null; // last row moved, marked so the eye can follow it
+  }
+
+  _sem() {
+    return (this.plugin.data.semesters || []).find(s => s.id === this.semesterId) || null;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass('hc-modal');
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: 'Arrange classes' });
+    const sem = this._sem();
+    if (!sem) { this.close(); return; }
+    this.order = (sem.classes || []).map(c => c.id);
+    contentEl.createEl('p', {
+      cls: 'hc-modal-body',
+      text: `The order of the class cards for ${sem.name}. The Calendar, the filters, and the class arrows follow it too.`,
+    });
+    this.listEl = contentEl.createDiv('hc-arrange-list');
+    this._drawList();
+
+    const footer = contentEl.createDiv('hc-modal-footer');
+    const cancelBtn = footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' });
+    cancelBtn.addEventListener('click', () => this.close());
+    const doneBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Done' });
+    doneBtn.addEventListener('click', () => {
+      const s = this._sem();
+      if (s && reorderClasses(s, this.order)) {
+        this.plugin.save();
+        this.onDone();
+      }
+      this.close();
+    });
+  }
+
+  _move(index, delta) {
+    const to = index + delta;
+    if (to < 0 || to >= this.order.length) return;
+    const [id] = this.order.splice(index, 1);
+    this.order.splice(to, 0, id);
+    this.movedId = id;
+    this._drawList();
+  }
+
+  _drawList() {
+    const sem = this._sem();
+    const byId = new Map(((sem && sem.classes) || []).map(c => [c.id, c]));
+    const dim = this.plugin.data.settings.dimFinished !== false;
+    this.listEl.empty();
+    const ids = this.order.filter(id => byId.has(id));
+    ids.forEach((id, i) => {
+      const cls = byId.get(id);
+      const row = this.listEl.createDiv('hc-arrange-row');
+      if (isClassInactive(cls) && dim) row.addClass('hc-arrange-row--finished');
+      if (id === this.movedId) row.addClass('hc-arrange-row--moved');
+      row.createDiv('hc-arrange-bar').style.background = getColor(cls.colorIndex).accent;
+      const text = row.createDiv('hc-arrange-text');
+      const code = String(cls.code || '').trim();
+      if (code) text.createSpan({ cls: 'hc-arrange-code', text: code });
+      text.createSpan({ cls: 'hc-arrange-name', text: String(cls.name || '').trim() || classLabel(cls) });
+      if (isClassInactive(cls)) text.createSpan({ cls: 'hc-class-status-tag', text: classStatusLabel(cls.status).toUpperCase() });
+      const at = this.order.indexOf(id);
+      const up = row.createEl('button', { cls: 'hc-detail-nav-btn hc-arrange-btn' });
+      setIcon(up, 'chevron-up');
+      up.setAttribute('aria-label', `Move ${classLabel(cls)} up`);
+      up.disabled = i === 0;
+      up.addEventListener('click', () => this._move(at, -1));
+      const down = row.createEl('button', { cls: 'hc-detail-nav-btn hc-arrange-btn' });
+      setIcon(down, 'chevron-down');
+      down.setAttribute('aria-label', `Move ${classLabel(cls)} down`);
+      down.disabled = i === ids.length - 1;
+      down.addEventListener('click', () => this._move(at, 1));
+    });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 // #64: Copy class. Decisions on hc-logic-notes #64 (2026-10-09): any
 // semester incl. its own; dates shift by whole weeks to a new start date, or
 // clear (keep only offered when the class has no start date to shift from);
@@ -15000,6 +15662,214 @@ class DeleteLectureModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+// Edit lectures (2026-12-06, user): every lecture of the class with a
+// checkbox, in date order. Assign dates gives the checked ones new dates from
+// a first day and meeting days (as Bulk add does), previewed in the list;
+// Delete removes them after one confirmation. Nothing changes until one of
+// the two is clicked; Cancel or closing discards. An online class gets both
+// too (user, 2026-12-06: YouTube courses are put on a schedule this way); it
+// has no meeting days saved, so none are picked to start with.
+class EditLecturesModal extends Modal {
+  constructor(app, plugin, semesterId, classId, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.semesterId = semesterId;
+    this.classId = classId;
+    this.onDone = onDone;
+    this.checked = new Set();
+    this.startDate = '';
+    const cls = plugin.findClass(semesterId, classId);
+    this.meetingDays = isClassOnline(cls) ? [] : [...((cls && cls.meetingDays) || [])];
+  }
+
+  _cls() { return this.plugin.findClass(this.semesterId, this.classId); }
+
+  // Checked lectures in list order.
+  _checkedIds() {
+    const cls = this._cls();
+    return cls ? getLecturesSorted(cls).map(l => l.id).filter(id => this.checked.has(id)) : [];
+  }
+
+  _plan() {
+    return planLectureDates(this._checkedIds(), this.startDate, this.meetingDays);
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this._makeDraggable(this);
+    contentEl.addClass('hc-modal');
+    contentEl.addClass('hc-bulk-modal');
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: 'Edit lectures' });
+    const cls = this._cls();
+    if (!cls) { this.close(); return; }
+    contentEl.createDiv({
+      cls: 'hc-bulk-hint',
+      text: 'Check the lectures to change, then assign them dates or delete them.',
+    });
+
+    const selRow = contentEl.createDiv('hc-edit-lectures-select');
+    const allLabel = selRow.createEl('label', { cls: 'hc-edit-lectures-all' });
+    this.allBox = allLabel.createEl('input', { type: 'checkbox' });
+    allLabel.createSpan({ text: 'Select all' });
+    this.allBox.addEventListener('change', () => {
+      const c = this._cls();
+      this.checked = this.allBox.checked ? new Set((c.lectures || []).map(l => l.id)) : new Set();
+      this._refresh();
+    });
+    if ((cls.lectures || []).some(l => !l.date)) {
+      const undatedBtn = selRow.createEl('button', { cls: 'hc-btn hc-btn--sm', text: 'Select undated', type: 'button' });
+      undatedBtn.addEventListener('click', () => {
+        this.checked = new Set((this._cls().lectures || []).filter(l => !l.date).map(l => l.id));
+        this._refresh();
+      });
+    }
+
+    this.listEl = contentEl.createDiv('hc-bulk-preview hc-edit-lectures-list');
+
+    {
+      new Setting(contentEl)
+        .setName('Assign dates')
+        .setDesc('Pick the first day. The checked lectures get dates in list order, one per meeting day below. Lectures that already have a date are re-dated.')
+        .addText(text => {
+          text.inputEl.type = 'date';
+          const onDate = (v) => { this.startDate = v; this._refresh(); };
+          text.inputEl.addEventListener('input', e => onDate(e.target.value));
+          text.inputEl.addEventListener('change', e => onDate(e.target.value));
+        });
+      const daysSetting = new Setting(contentEl).setName('Meeting days');
+      const picker = daysSetting.controlEl.createDiv('hc-days-picker');
+      for (const day of DAYS) {
+        const chip = picker.createEl('button', { cls: 'hc-day-toggle', text: day, type: 'button' });
+        if (this.meetingDays.includes(day)) chip.addClass('hc-day-toggle--active');
+        chip.addEventListener('click', () => {
+          const idx = this.meetingDays.indexOf(day);
+          if (idx === -1) { this.meetingDays.push(day); chip.addClass('hc-day-toggle--active'); }
+          else { this.meetingDays.splice(idx, 1); chip.removeClass('hc-day-toggle--active'); }
+          this._refresh();
+        });
+      }
+    }
+
+    this.summaryEl = contentEl.createDiv('hc-bulk-summary');
+
+    const footer = contentEl.createDiv('hc-modal-footer');
+    this.deleteBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--danger hc-edit-lectures-delete', text: 'Delete…' });
+    this.deleteBtn.addEventListener('click', () => this._confirmDelete());
+    footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' }).addEventListener('click', () => this.close());
+    {
+      this.datesBtn = footer.createEl('button', { cls: 'hc-btn hc-btn--primary', text: 'Assign dates' });
+      this.datesBtn.addEventListener('click', () => this._assignDates());
+    }
+    this._refresh();
+  }
+
+  _refresh() {
+    const cls = this._cls();
+    if (!cls) return;
+    const lectures = getLecturesSorted(cls);
+    const plan = this._plan();
+    const ids = this._checkedIds();
+    const n = ids.length;
+
+    this.allBox.checked = n > 0 && n === lectures.length;
+    this.allBox.indeterminate = n > 0 && n < lectures.length;
+
+    this.listEl.empty();
+    lectures.forEach((lec, i) => {
+      const row = this.listEl.createEl('label', { cls: 'hc-bulk-row hc-edit-lectures-row' });
+      const box = row.createEl('input', { type: 'checkbox' });
+      box.checked = this.checked.has(lec.id);
+      box.addEventListener('change', () => {
+        if (box.checked) this.checked.add(lec.id); else this.checked.delete(lec.id);
+        this._refresh();
+      });
+      row.createSpan({ cls: 'hc-bulk-row-title', text: `${i + 1}. ${lec.title}` });
+      const next = plan && plan.get(lec.id);
+      const dateEl = row.createSpan({ cls: 'hc-bulk-row-date' });
+      if (next) {
+        dateEl.setText(formatDateWithDay(next));
+        dateEl.addClass('hc-edit-lectures-date--new');
+        dateEl.setAttribute('title', lec.date ? `Was ${formatDateWithDay(lec.date)}` : 'Had no date');
+      } else if (lec.date) {
+        dateEl.setText(formatDateWithDay(lec.date));
+      } else {
+        dateEl.setText('No date');
+        dateEl.addClass('hc-bulk-row-date--none');
+      }
+    });
+
+    let text = `${n} of ${lectures.length} checked`;
+    if (n && plan) text += ` — new dates ${formatDateWithDay(plan.get(ids[0]))} to ${formatDateWithDay(plan.get(ids[n - 1]))}`;
+    else if (n) text += ' — pick a first day and meeting days to assign dates';
+    this.summaryEl.setText(text);
+
+    this.deleteBtn.disabled = n === 0;
+    this.deleteBtn.setText(n ? `Delete ${n}…` : 'Delete…');
+    if (this.datesBtn) this.datesBtn.disabled = !plan;
+  }
+
+  _assignDates() {
+    const plan = this._plan();
+    const cls = this._cls();
+    if (!plan || !cls) return;
+    for (const lec of cls.lectures) if (plan.has(lec.id)) lec.date = plan.get(lec.id);
+    this.plugin.save();
+    new Notice(`Dated ${plan.size} lecture${plan.size === 1 ? '' : 's'}.`);
+    this.onDone();
+    this.close();
+  }
+
+  _confirmDelete() {
+    const ids = this._checkedIds();
+    const cls = this._cls();
+    if (!ids.length || !cls) return;
+    new DeleteLecturesModal(this.app, ids.length, countLectureItems(cls, ids), () => {
+      const set = new Set(ids);
+      const c = this._cls();
+      if (c) c.lectures = c.lectures.filter(l => !set.has(l.id));
+      this.plugin.save();
+      new Notice(`Deleted ${ids.length} lecture${ids.length === 1 ? '' : 's'}.`);
+      this.onDone();
+      this.close();
+    }).open();
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+// The one confirmation before Edit lectures deletes.
+class DeleteLecturesModal extends Modal {
+  constructor(app, count, itemCount, onConfirm) {
+    super(app);
+    this.count = count;
+    this.itemCount = itemCount;
+    this.onConfirm = onConfirm;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass('hc-modal');
+    const n = this.count, k = this.itemCount;
+    const what = `${n} lecture${n === 1 ? '' : 's'}`;
+    contentEl.createEl('h2', { cls: 'hc-modal-title', text: `Delete ${what}?` });
+    const items = k ? ` The ${k} assignment${k === 1 ? '' : 's'} and reading${k === 1 ? '' : 's'} attached to ${n === 1 ? 'it' : 'them'} go too.` : '';
+    contentEl.createEl('p', {
+      cls: 'hc-modal-body',
+      text: `Delete ${what} from this class?${items} Notes in your vault are left alone. This can't be undone.`,
+    });
+    const footer = contentEl.createDiv('hc-modal-footer');
+    footer.createEl('button', { cls: 'hc-btn', text: 'Cancel' }).addEventListener('click', () => this.close());
+    footer.createEl('button', { cls: 'hc-btn hc-btn--danger', text: `Delete ${what}` }).addEventListener('click', () => {
+      this.close();
+      this.onConfirm();
+    });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class BulkAddLecturesModal extends Modal {
   constructor(app, plugin, semesterId, classId, onSave) {
     super(app);
@@ -15080,7 +15950,7 @@ class BulkAddLecturesModal extends Modal {
 
   _refresh() {
     this.parsed = parseBulkLectures(this.text, { startDate: this.startDate, meetingDays: this.meetingDays });
-    const { rows, counts, patternActive } = this.parsed;
+    const { rows, counts, patternActive, doubleSpaced } = this.parsed;
 
     this.summaryEl.empty();
     this.previewEl.empty();
@@ -15100,6 +15970,9 @@ class BulkAddLecturesModal extends Modal {
     if (counts.skipped) detail.push(`${counts.skipped} skipped meeting${counts.skipped === 1 ? '' : 's'}`);
     if (detail.length) parts.push(detail.join(', '));
     this.summaryEl.setText(parts.join(' — '));
+    if (patternActive && doubleSpaced) {
+      this.summaryEl.createDiv({ cls: 'hc-bulk-summary-note', text: 'This paste has a blank line after every lecture, so single blank lines are ignored. Leave two blank lines to skip a meeting.' });
+    }
 
     for (const row of rows) {
       const el = this.previewEl.createDiv('hc-bulk-row');
@@ -16798,6 +17671,67 @@ class ResourcePickSuggestModal extends FuzzySuggestModal {
   onChooseItem(resource) { this.onChoose(resource); }
 }
 
+// ─── Search modal (1.18.0) ────────────────────────────────────────────────────
+// Search over buildSearchItems(), words as typed: every word must appear in
+// the title, in any order, part of a word allowed (Obsidian's simple search,
+// as in its vault search). Fuzzy matching was dropped (user, 2026-12-10):
+// "calhoun" matched "Histori-cal … Geograp-h-ical … Backgr-oun-d". A class
+// and its lectures are also found by the class's professor. Matches in the
+// current semester (and groups) come first, then the rest; within each,
+// classes first, then best match. Up to 100 shown. Each row
+// shows the title, with the matched words marked, and a line saying what and
+// where it is. An empty box lists the current semester's items first.
+function searchItemText(item) {
+  return item.prof ? `${item.title} ${item.prof}` : item.title;
+}
+
+function searchItems(items, query, limit = 100) {
+  const q = String(query || '').trim();
+  if (!q) return items.slice(0, limit).map(item => ({ item, match: { score: 0, matches: [] } }));
+  const test = prepareSimpleSearch(q);
+  const found = [];
+  items.forEach((item, i) => {
+    const match = test(searchItemText(item));
+    if (match) found.push({ item, match, i });
+  });
+  // Title hits rank by match score. Items found only by the professor (a
+  // class's lectures) have no score worth comparing, so they go after the
+  // title hits, by date (undated last), then in list order.
+  const isClass = it => (it.kind === 'class' ? 1 : 0);
+  for (const f of found) f.inTitle = (f.match.matches || []).some(([s]) => s < f.item.title.length) ? 1 : 0;
+  const byDate = (a, b) => ((a.item.date || '9999') < (b.item.date || '9999') ? -1 : (a.item.date || '9999') > (b.item.date || '9999') ? 1 : 0);
+  found.sort((a, b) => (b.item.current - a.item.current) || (isClass(b.item) - isClass(a.item))
+    || (b.inTitle - a.inTitle)
+    || (a.inTitle ? b.match.score - a.match.score : byDate(a, b)) || (a.i - b.i));
+  return found.slice(0, limit).map(({ item, match }) => ({ item, match }));
+}
+
+class SearchSuggestModal extends SuggestModal {
+  constructor(app, items, onChoose) {
+    super(app);
+    this.items = items;
+    this.onChoose = onChoose;
+    this.limit = 100;
+    this.emptyStateText = 'No matches.';
+    this.setPlaceholder('Search classes, lectures, assignments, exams, Library, groups…');
+    this.modalEl.addClass('hc-search-modal');
+  }
+
+  getSuggestions(query) { return searchItems(this.items, query, this.limit); }
+
+  renderSuggestion(result, el) {
+    el.addClass('hc-search-result');
+    const titleEl = el.createDiv('hc-search-title');
+    // Mark only what falls in the title; a professor match shows on the line below.
+    const len = result.item.title.length;
+    const inTitle = (result.match.matches || []).filter(([s, e]) => e <= len);
+    renderMatches(titleEl, result.item.title, inTitle);
+    el.createDiv({ cls: 'hc-search-meta', text: searchItemMeta(result.item) });
+  }
+
+  onChooseSuggestion(result) { this.onChoose(result.item); }
+}
+
 // ─── Quick-add resource modal ─────────────────────────────────────────────────
 
 class QuickAddResourceModal extends Modal {
@@ -17490,7 +18424,7 @@ function _renderLinkedNoteField(container) {
 
 const DRAGGABLE_MODALS = [
   AddSemesterModal, EditSemesterModal, AddClassModal, EditClassModal,
-  AddLectureModal, EditLectureModal, BulkAddLecturesModal,
+  AddLectureModal, EditLectureModal, BulkAddLecturesModal, EditLecturesModal,
   AddAssignmentModal, BulkAddAssignmentsModal, EditAssignmentModal,
   ReadingPaceSetupModal, ReadingPaceLogModal, WritingGoalModal,
   AddExamModal, EditExamModal, GroupModal, GroupMeetingModal, RecurringAssignmentModal,

@@ -6,6 +6,12 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  /* Obsidian's app.css sets `user-select: none` on <body> and opts back in
+     only for [contenteditable] and its own reading view, so a plain ItemView
+     gets no selectable text (class codes, dates, descriptions). Elements with
+     their own `user-select: none` (drag bars, sort headers) still win. */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* --- Toolbar --------------------------------------------------------------- */
@@ -145,6 +151,28 @@
 
 .hc-nav-icon svg { width: 13px; height: 13px; }
 
+/* Search box (1.18.0): looks like a small field, opens the Search dialog. */
+.hc-search-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 5px 9px;
+  min-width: 110px;
+  margin-left: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-modifier-form-field);
+  color: var(--text-faint);
+  cursor: text;
+  font-family: inherit;
+}
+
+.hc-search-box:hover { border-color: var(--background-modifier-border-hover); color: var(--text-muted); }
+
+.hc-search-result { display: flex; flex-direction: column; gap: 2px; }
+.hc-search-meta { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+
 /* #32: on phone the breadcrumb shrinks to 0 but the nav buttons still don't
    fit beside the logo, so they overflowed off the right edge and got clipped
    by .hc-root's overflow:hidden. Force nav onto its own full-width row
@@ -157,6 +185,15 @@ body.is-phone .hc-toolbar {
 body.is-phone .hc-nav {
   flex: 1 1 100%;
 }
+
+/* Search: icon only on a phone, so the four tabs keep their room. */
+body.is-phone .hc-search-box { min-width: 0; margin-left: 0; padding: 5px 8px; flex: 0 0 auto; }
+body.is-phone .hc-search-box-text { display: none; }
+
+/* 1.18.0 (user, 2026-12-11): with icons and labels the four tabs took about
+   375px, so the search icon was pushed past the right edge and clipped. On a
+   phone the tabs show labels only; the search box keeps its icon. */
+body.is-phone .hc-nav-btn .hc-nav-icon { display: none; }
 
 body.is-phone .hc-nav-btn {
   /* Buttons had no min-width:0, so icon+label refused to shrink and pushed
@@ -198,6 +235,8 @@ body.is-phone .hc-breadcrumb:empty {
   /* #40: stops scroll chaining into view-content, which dragged
      .hc-root out of position.  */
   overscroll-behavior-y: contain;
+  /* #146: lets @container queries measure the pane, not the window. */
+  container-type: inline-size;
 }
 
 /* --- Dashboard header ------------------------------------------------------ */
@@ -402,6 +441,13 @@ body.is-phone .hc-dash-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* One column when the pane (not the window) is narrow. */
+@container (max-width: 560px) {
+  .hc-class-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .hc-class-card {
@@ -1460,6 +1506,75 @@ body.is-mobile .hc-lecture-right {
   margin-bottom: 20px;
 }
 
+/* Prev/next class (2026-12-05): arrows only, so they sit at the right, close
+   above the class header instead of a full detail-screen gap. */
+.hc-class-topbar {
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+/* Arrange classes dialog (2026-12-05): one row per class, up/down at the right. */
+.hc-arrange-list {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  margin: 8px 0 4px;
+}
+
+.hc-arrange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.hc-arrange-row:last-child {
+  border-bottom: none;
+}
+
+/* The row just moved, so the eye can follow it. */
+.hc-arrange-row--moved {
+  background: var(--background-secondary);
+}
+
+/* Same fade as a finished card on the Overview (Settings → Display). */
+.hc-arrange-row--finished .hc-arrange-text,
+.hc-arrange-row--finished .hc-arrange-bar {
+  opacity: 0.55;
+}
+
+.hc-arrange-bar {
+  width: 3px;
+  align-self: stretch;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.hc-arrange-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.hc-arrange-code {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.hc-arrange-name {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Bigger tap targets on a phone. */
+body.is-phone .hc-arrange-btn {
+  padding: 8px 10px;
+}
+
 .hc-lecture-back-btn {
   margin-bottom: 0;
 }
@@ -1520,6 +1635,19 @@ body.is-mobile .hc-lecture-right {
   margin-bottom: 20px;
 }
 
+/* Course page link under the date (2026-12-09); the date tightens above it. */
+.hc-lecture-detail-date--tight { margin-bottom: 6px; }
+
+.hc-lecture-detail-course {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 20px;
+}
+
+.hc-lecture-detail-course a { text-decoration: none; }
+
 .hc-lecture-detail-actions {
   display: flex;
   align-items: center;
@@ -1566,6 +1694,14 @@ body.is-mobile .hc-lecture-right {
   text-transform: uppercase;
   margin-bottom: 10px;
   margin-top: 24px;
+}
+
+/* "~1 h 5 min of reading · ~40 min left" under the lecture page's Readings
+   label (2026-12-06). */
+.hc-lecture-reading-time {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: -4px 0 8px;
 }
 
 .hc-lecture-notes {
@@ -1901,6 +2037,18 @@ body.is-mobile .hc-lecture-right {
 
 .hc-assign-note-section {
   margin-bottom: 16px;
+}
+
+/* 1.18.0: the extra lecture notes and "+ Add note" sit close under the
+   first note field. */
+.hc-assign-note-section.hc-lecture-main-note {
+  margin-bottom: 6px;
+}
+.hc-lecture-extra-notes {
+  margin-bottom: 16px;
+}
+.hc-lecture-extra-notes .hc-assign-note-section {
+  margin-bottom: 6px;
 }
 
 /* #11: a flexible field with min-width:0 sharing a nowrap row with
@@ -2993,10 +3141,14 @@ body.is-mobile .hc-cal-nav-title {
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border-hover);
   border-radius: 8px;
-  padding: 6px 0;
+  padding: 0 0 6px;
   min-width: 220px;
   max-width: 260px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  /* max-height is set inline in JS to the space below `top`; the fallback
+     keeps long days reachable if that is ever missing. */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 
 .hc-cal-popover-date {
@@ -3005,9 +3157,13 @@ body.is-mobile .hc-cal-nav-title {
   color: var(--text-faint);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 4px 14px 8px;
+  padding: 10px 14px 8px;
   border-bottom: 1px solid var(--background-modifier-border);
   margin-bottom: 2px;
+  /* Keep the date visible while the items scroll. */
+  position: sticky;
+  top: 0;
+  background: var(--background-primary);
 }
 
 .hc-cal-popover-item {
@@ -3169,6 +3325,9 @@ body.is-mobile .hc-cal-nav-title {
 /* --- Today Sidebar View ---------------------------------------------------- */
 
 .hc-today-root {
+  /* Sibling of .hc-root, not a child, so it needs the same opt-in. */
+  user-select: text;
+  -webkit-user-select: text;
   padding: 12px 10px;
   display: flex;
   flex-direction: column;
@@ -3450,6 +3609,15 @@ body.is-mobile .hc-bulk-textarea {
   font-weight: 600;
   margin: 14px 0 6px;
   color: var(--text-normal);
+}
+
+/* A hint under the bulk summary (a double-spaced lecture paste, 2026-12-06):
+   plain muted text, not the summary's bold. */
+.hc-bulk-summary-note {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-top: 2px;
 }
 
 /* Same mechanism as #45 (.hc-tab-row). overflow-y: auto drops the automatic
@@ -4402,3 +4570,44 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
 .hc-vt-class, .hc-vt-same { max-width: 100%; flex: 0 1 auto; }
 .hc-vt-hint:empty { display: none; }
 .hc-vt-hint { color: var(--color-orange); }
+
+/* Edit lectures (2026-12-06): a "Select all" row above the list, a checkbox
+   on each row, and new dates marked in the accent colour until applied. */
+.hc-edit-lectures-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.hc-edit-lectures-all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.hc-edit-lectures-row {
+  cursor: pointer;
+}
+.hc-edit-lectures-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0 8px 0 0;
+}
+.hc-edit-lectures-list {
+  margin-bottom: 8px;
+}
+.hc-edit-lectures-date--new {
+  color: var(--text-accent);
+  font-weight: 600;
+}
+.hc-modal-footer .hc-edit-lectures-delete {
+  margin-right: auto;
+}
+.hc-edit-lectures-row {
+  align-items: center;
+}
+.hc-edit-lectures-row .hc-bulk-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
