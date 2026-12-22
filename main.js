@@ -10644,17 +10644,19 @@ class HoldCourseView extends ItemView {
     if (countParts.length > 0) {
       const countEl = right.createDiv({ cls: 'hc-lecture-assign-count' });
       if (typeIconsOn(this.plugin.data.settings)) {
-        // Icons on: icon + number per kind, e.g. book 3 · pencil 2.
+        // Icons on: icon + number per kind, e.g. book 3 · clipboard 2. The
+        // second count holds every type but Reading, so it gets a neutral
+        // icon, not Writing's pencil (LiveAQuietLife, 2026-12-22).
         const kinds = [
-          [lecReadingCount, 'Reading', 'reading', 'readings'],
-          [lecOtherCount, 'Writing', 'assignment', 'assignments'],
+          [lecReadingCount, ASSIGNMENT_TYPE_ICONS.Reading, 'reading', 'readings'],
+          [lecOtherCount, 'clipboard', 'assignment', 'assignments'],
         ].filter(k => k[0] > 0);
-        kinds.forEach(([n, iconType, one, many], idx) => {
+        kinds.forEach(([n, icon, one, many], idx) => {
           if (idx > 0) countEl.createSpan({ text: ' · ' });
           const part = countEl.createSpan({ cls: 'hc-lecture-count-part' });
           part.setAttribute('aria-label', `${n} ${n === 1 ? one : many}`);
           part.setAttribute('title', `${n} ${n === 1 ? one : many}`);
-          setIcon(part.createSpan({ cls: 'hc-lecture-count-icon' }), ASSIGNMENT_TYPE_ICONS[iconType]);
+          setIcon(part.createSpan({ cls: 'hc-lecture-count-icon' }), icon);
           part.createSpan({ text: String(n) });
         });
       } else {
