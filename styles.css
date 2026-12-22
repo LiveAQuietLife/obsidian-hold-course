@@ -1891,6 +1891,16 @@ body.is-phone .hc-arrange-btn {
   margin-top: 2px;
 }
 
+.hc-assign-pill--icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hc-assign-pill--icon svg {
+  width: 14px;
+  height: 14px;
+}
+
 .hc-assign-pill--lg {
   font-size: 12px;
   padding: 3px 11px;
@@ -3385,6 +3395,16 @@ body.is-mobile .hc-cal-nav-title {
   gap: 2px;
 }
 
+.hc-today-type-icon { display: inline-flex; align-items: center; }
+
+.hc-today-type-icon svg { width: 11px; height: 11px; }
+
+.hc-lecture-count-part { display: inline-flex; align-items: center; gap: 3px; }
+
+.hc-lecture-count-icon { display: inline-flex; }
+
+.hc-lecture-count-icon svg { width: 13px; height: 13px; }
+
 .hc-today-pill--lecture {
   border-radius: 20px;
   padding: 6px 10px;
@@ -4611,3 +4631,12 @@ body.is-phone .hc-courses-group-row { grid-template-columns: minmax(0, 1fr); gap
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* Kind icons in the calendar popover and search results (icons setting on). */
+.hc-cal-popover-kind--icon svg { width: 12px; height: 12px; }
+
+.hc-search-meta--icon { display: flex; align-items: center; gap: 6px; }
+
+.hc-search-kind-icon { display: inline-flex; }
+
+.hc-search-kind-icon svg { width: 12px; height: 12px; }
