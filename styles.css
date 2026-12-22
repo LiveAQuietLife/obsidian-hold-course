@@ -394,6 +394,9 @@ body.is-phone .hc-dash-actions {
 
 .hc-today-row:last-child { border: none; }
 
+.hc-today-row--clickable { cursor: pointer; }
+.hc-today-row--clickable:hover { background: var(--background-modifier-hover); }
+
 .hc-today-row span {
   overflow: hidden;
   text-overflow: ellipsis;
