@@ -2831,7 +2831,7 @@ const MEETING_ICON = 'users';
 
 const ASSIGNMENT_TYPE_ICONS = {
   Reading: 'book-open',
-  Writing: 'pencil',
+  Writing: 'notebook-pen', // not 'pencil', Hold Course's Edit icon (LiveAQuietLife, 2026-12-22)
   Project: 'layers',
   Discussion: 'message-square',
   Other: 'more-horizontal',
