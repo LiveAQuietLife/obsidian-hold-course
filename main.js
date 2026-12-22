@@ -9054,9 +9054,12 @@ class HoldCourseView extends ItemView {
 
   // A detail screen's back button: goes back in history when there is an
   // entry, labelled with where that lands; otherwise the old fixed target.
+  // Only a Hold Course entry counts: a note shown earlier in this tab would
+  // take the button out of Hold Course (LiveAQuietLife, 2026-12-22).
   _bindBack(btn, label, fallback) {
     const h = this.leaf && this.leaf.history;
-    const entry = h && typeof h.back === 'function' && h.backHistory && h.backHistory[h.backHistory.length - 1];
+    const top = h && typeof h.back === 'function' && h.backHistory && h.backHistory[h.backHistory.length - 1];
+    const entry = top && top.state && top.state.type === VIEW_TYPE && top.state.state && top.state.state.screen ? top : null;
     const state = entry && entry.state && entry.state.state;
     btn.createSpan({ text: (state && this._screenLabel(state)) || label });
     btn.addEventListener('click', () => (entry ? h.back() : fallback()));
@@ -9962,7 +9965,8 @@ class HoldCourseView extends ItemView {
     menu.addItem(item => item.setTitle('Delete group').setIcon('trash-2').onClick(() => {
       new DeleteGroupModal(this.app, this.plugin, group, () => {
         this.plugin.save();
-        this.navigate(this.groupOrigin === 'courses' ? 'courses' : 'dashboard');
+        // No history entry: the screen being left no longer exists (#32).
+        this._step(this.groupOrigin === 'courses' ? 'courses' : 'dashboard');
       }).open();
     }));
     menu.showAtMouseEvent(e);
@@ -10225,7 +10229,8 @@ class HoldCourseView extends ItemView {
       menu.addItem(item => item.setTitle('Delete class').setIcon('trash-2').onClick(() => {
         new DeleteClassModal(this.app, this.plugin, semesterId, cls, () => {
           this.plugin.save();
-          this.navigate('dashboard');
+          // No history entry: the screen being left no longer exists (#32).
+          this._step('dashboard');
         }).open();
       }));
       menu.showAtMouseEvent(e);
@@ -10921,7 +10926,8 @@ class HoldCourseView extends ItemView {
     deleteBtn.addEventListener('click', () => {
       new DeleteLectureModal(this.app, this.plugin, sem.id, cls.id, lec, () => {
         this.plugin.save();
-        this.navigate('class', cls.id);
+        // No history entry: the screen being left no longer exists (#32).
+        this._step('class', cls.id);
       }).open();
     });
 
@@ -11680,7 +11686,8 @@ class HoldCourseView extends ItemView {
         this.plugin.save();
         // #9: land on Readings after deleting a Reading item.
         this.currentTab = assignment.type === 'Reading' ? 'Readings' : 'Assignments';
-        this.navigate('class', cls.id);
+        // No history entry: the screen being left no longer exists (#32).
+        this._step('class', cls.id);
       }).open();
     });
 
@@ -12243,7 +12250,8 @@ class HoldCourseView extends ItemView {
       new DeleteExamModal(this.app, this.plugin, sem.id, cls.id, exam, () => {
         this.plugin.save();
         this.currentTab = 'Exams';
-        this.navigate('class', cls.id);
+        // No history entry: the screen being left no longer exists (#32).
+        this._step('class', cls.id);
       }).open();
     });
 
@@ -12510,7 +12518,8 @@ class HoldCourseView extends ItemView {
       new DeleteResourceModal(this.app, this.plugin, sem.id, resource, () => {
         this.plugin.save();
         this.currentTab = 'Library';
-        this.navigate('class', cls.id);
+        // No history entry: the screen being left no longer exists (#32).
+        this._step('class', cls.id);
       }).open();
     });
 

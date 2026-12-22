@@ -91,7 +91,7 @@ The Overview opens with a strip summarizing what needs attention right now, draw
 
 **Meetings:** Each [group](#groups)'s next meeting in the coming 7 days, up to four rows. This column only appears when there is one.
 
-Click any item in the strip to jump straight to its detail screen.
+Click an assignment in the strip to open it.
 
 **Heavy weeks:** when one of the next three weeks has more due than usual, a banner above the strip says so. See [Heavy Weeks](#heavy-weeks).
 
@@ -244,6 +244,8 @@ A live preview shows every parsed lecture and the date it will land on before an
 **Reading time:** When a lecture's readings are linked to Markdown notes, the page shows how long they take under **Readings**, such as `~1 h 5 min of reading · ~40 min left`. It uses your words-per-minute setting and any progress you've logged ([Measuring in words](#measuring-in-words)). Readings tracked in pages, or linked to a PDF, aren't counted.
 
 **Arrows:** Lecture, assignment, and exam pages have previous/next arrows. They step through the list you opened the item from, in its order and with its filters, so with Newest first or Hide done on, the arrows follow that. From the Calendar, Today, or a link they follow the class's own order.
+
+**Back:** The button at the top left of a lecture, assignment, exam, or resource page returns to where you came from, and says where that is, such as Overview, Calendar, a class code, or Lecture 3. Obsidian's back and forward arrows and their hotkeys work in Hold Course too, as does swiping on a phone. Stepping with the previous/next arrows doesn't add to the history, so after going through several items, one Back returns to the list. When Obsidian restarts, Hold Course opens on the screen you left.
 
 ---
 
