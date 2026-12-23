@@ -9030,7 +9030,6 @@ class HoldCourseView extends ItemView {
     this.groupOrigin = state.groupOrigin;
     this.listSeq = state.listSeq;
     this.render();
-    this._saveLayoutSoon();
   }
 
   // Scroll position: Obsidian restores this after setState().
@@ -9153,12 +9152,12 @@ class HoldCourseView extends ItemView {
     this.currentResourceId = resourceId;
     this.currentGroupId = groupId;
     this.render();
-    this._saveLayoutSoon();
   }
 
   // #32: Obsidian saves a tab's getState() only on layout changes, and moving
-  // between screens isn't one, so a restart reopened the screen the tab
-  // started on. Ask for a save; Obsidian debounces it. (LiveAQuietLife, 2026-12-22)
+  // between screens or tabs isn't one, so a restart reopened the screen the
+  // tab started on. render() asks for a save; Obsidian debounces it.
+  // (LiveAQuietLife, 2026-12-22)
   _saveLayoutSoon() {
     const ws = this.app && this.app.workspace;
     if (ws && typeof ws.requestSaveLayout === 'function') ws.requestSaveLayout();
@@ -9314,6 +9313,8 @@ class HoldCourseView extends ItemView {
     const outer = this._inRender;
     this._inRender = true;
     try { this._renderScreen(preserveScroll); } finally { this._inRender = outer; }
+    // Every redraw, so class-page tab switches and filters reach a restart too.
+    if (!outer) this._saveLayoutSoon();
   }
 
   _renderScreen(preserveScroll) {
