@@ -139,7 +139,7 @@ Only the class name is required; fill in the rest as you have it. A class withou
 
 **Study groups:** A [group](#groups) linked to a class shows as a **Study group** line in the class's header, with its next meeting. Click it to open the group.
 
-**Editing, copying, or deleting a class:** On the dashboard, hovering near the top right of a class card reveals a menu to **Edit class** and **Delete class**. **Copy to semester…** is on the class's own menu and on its right-click menu in Courses — see [Copying a Class](#copying-a-class). A class can also be edited from the **Edit** button in its detail screen — editing uses the same Details/People/Schedule tabs as adding a class.
+**Editing, copying, or deleting a class:** On the dashboard, hovering near the top right of a class card reveals a menu with **Edit class**, **Move to semester…** (when there's another semester), **Copy to semester…**, **Arrange classes…** (once a semester has two classes), and **Delete class**. Move and Copy are also on the class's right-click menu in Courses — see [Moving a Class](#moving-a-class) and [Copying a Class](#copying-a-class). A class can also be edited from the **Edit** button in its detail screen — editing uses the same Details/People/Schedule tabs as adding a class.
 
 **Class schedule:** When a class has meeting days, a start and end time, and a start and end date all set, Hold Course knows exactly when that class meets. Log a lecture on a day that matches, and its meeting time is shown automatically — no need to re-enter it per lecture. Leave any one of those fields blank and nothing changes: this is entirely opt-in, and existing classes are unaffected until you fill them in. Times are entered with a custom picker — hour and minute dropdowns with an AM/PM toggle — to match the rest of the plugin. With the [24-hour time format](#display), the hour runs 00–23 and there's no AM/PM.
 
@@ -921,11 +921,11 @@ This works on desktop and Android. It has no effect on iOS, which doesn't suppor
 
 **Status symbols** — off by default. Adds a small symbol next to due-date notes and in the Today overview rows, so urgency shows without color: a clock with an exclamation mark for overdue, an alarm clock for due today, a clock for coming up within a week. In the Today overview the symbol replaces the round dot. Independent of Grayscale display mode.
 
-**Time format** — **Auto** (the default) follows your system's region settings; or choose **12-hour** (2:30 PM) or **24-hour** (14:30). It sets how times are shown everywhere and how the time pickers work.
-
 **Dim finished classes and groups** — on by default. Fades the Overview cards of completed or dropped classes and ended groups. Their status tag shows either way.
 
 **Due today in orange** — off by default. Shows items due today in orange instead of red, so they stand apart from overdue ones. In grayscale display mode, items due today stay bold instead.
+
+**Time format** — **Auto** (the default) follows your system's region settings; or choose **12-hour** (2:30 PM) or **24-hour** (14:30). It sets how times are shown everywhere and how the time pickers work.
 
 **Show icons on assignment types** — off by default. Shows an icon instead of the type name on assignment pills, and instead of the kind word for lectures, exams and meetings in the Today sidebar, the calendar popover and search. On a lecture row, the count becomes a book with the number of readings and a clipboard with the number of other assignments; the lecture's page shows each one's own type. Your own assignment types get a tag icon; under **Assignment types** in settings, each type has a field for another [Lucide](https://lucide.dev) icon name.
 

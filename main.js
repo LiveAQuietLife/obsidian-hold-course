@@ -3705,7 +3705,7 @@ function parseSemesterName(name) {
 }
 
 // F5 groundwork: whether a status counts as finished. Only 'done' today;
-// later states (submitted, graded, returned — 1.20.0) join here, so every
+// later states (submitted, graded, returned — 1.22.0) join here, so every
 // "is it finished?" check changes in one place. Labels, CSS state classes,
 // and the done/not-done toggles still name 'done' directly: they're about
 // that one state, not "finished". (2026-10-15)
@@ -5849,7 +5849,7 @@ class HoldCoursePlugin extends Plugin {
     if (this.data.settings.uiScale === undefined) this.data.settings.uiScale = 100;
     // Additive migrations: only ever write keys that were absent.
     let changed = this._migrateSemesters();
-    // 1.19.0: einkMode moved out of data.json to this device's local storage.
+    // 1.18.1: einkMode moved out of data.json to this device's local storage.
     // Each device copies the old value once, the first time it runs this
     // version. The key itself stays in data.json for now: an older Hold Course
     // on another device still reads it, and deleting it would turn grayscale
