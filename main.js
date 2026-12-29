@@ -3550,7 +3550,10 @@ function splitBulkLine(line, defaultYear) {
 function parseBulkLectures(text, opts) {
   const startDate = (opts && opts.startDate) || '';
   const meetingDays = (opts && opts.meetingDays) || [];
-  const patternActive = !!startDate && meetingDays.length > 0;
+  // Gate on the day numbers, not the names: a stored name outside Mon..Sun
+  // (e.g. "Monday") would leave nextSlot() with no day to land on, looping forever.
+  const dayNums = meetingDays.map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
+  const patternActive = !!startDate && dayNums.length > 0;
   const defaultYear = startDate ? +startDate.slice(0, 4) : new Date().getFullYear();
 
   let lines = text.split('\n').map(l => l.replace(/\s+$/, ''));
@@ -3571,7 +3574,6 @@ function parseBulkLectures(text, opts) {
 
   let cursor = null;
   if (patternActive) {
-    const dayNums = meetingDays.map(d => BULK_DAY_NUM[d]).filter(n => n !== undefined);
     const start = new Date(startDate + 'T12:00:00');
     cursor = { date: start, dayNums };
   }
